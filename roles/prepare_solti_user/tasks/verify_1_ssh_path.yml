@@ -10,10 +10,11 @@
   changed_when: false
   become: false
 
-- name: Docker answers (OrbStack running)
+# Must reach the engine: `docker compose version` is client-only and passes while the engine hangs.
+- name: Docker engine answers (OrbStack running and responsive)
   when: ansible_facts['os_family'] == 'Darwin'
-  ansible.builtin.command: docker compose version
-  timeout: 30
+  ansible.builtin.command: docker info --format '{{ "{{" }} .ServerVersion {{ "}}" }}'
+  timeout: 20
   changed_when: false
   become: false
 
@@ -21,5 +22,13 @@
   ansible.builtin.command: >-
     {{ prepare_solti_user_venv }}/bin/python -c
     "import ansible, docker, hvac, requests, jmespath, dns; print('imports ok')"
+  changed_when: false
+  become: false
+
+# Pull path end-to-end: registry auth/credsStore problems only show up on a real pull.
+- name: Image pull works over SSH (no keychain prompt)
+  when: ansible_facts['os_family'] == 'Darwin'
+  ansible.builtin.command: docker pull -q hello-world
+  timeout: 60
   changed_when: false
   become: false

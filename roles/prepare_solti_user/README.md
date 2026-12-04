@@ -58,4 +58,17 @@ None.
   `community.hashi_vault` and `community.docker`.
 - **`.zshrc` is not managed.** Prompt and venv auto-activation stay hand-written; activate the venv
   *after* setting `PROMPT` so `deactivate` restores it.
+- **OrbStack must be running, signed in, and the Mac awake.** The app *is* the Docker socket
+  (`~/.orbstack/run/docker.sock`): quit it and `docker` fails; sign-in is needed for the personal
+  license. When the Mac is idle (display asleep) the socket stops answering and `docker` hangs over
+  SSH. Fine for a dev laptop — wake it first, or keep it awake for a remote run:
+  `ssh jackbook15.local 'nohup caffeinate -u -t 600 >/dev/null 2>&1 &'`.
+  `verify_1` uses `docker info` with a 20s timeout to catch this (`docker compose version` is client-only).
+- **Image pulls over SSH and the keychain.** `~/.docker/config.json` has `credsStore: osxkeychain`
+  (Docker Desktop leftover) and the keychain is locked to non-GUI sessions, so every pull over SSH
+  failed, even public images. SSH sessions get `DOCKER_CONFIG=~/.docker-ssh` (set in the `.zshenv`
+  block when `$SSH_CONNECTION` is set): no credsStore → anonymous pulls; GUI terminals keep the
+  keychain and Docker Hub login. The config carries a placeholder `auths` entry because an empty
+  config makes the CLI auto-detect `docker-credential-osxkeychain` on PATH. Private registries over
+  SSH would need a `docker login` in that session. `verify_1` does a real `docker pull hello-world`.
 - `uv venv` venvs have no `pip`; use `uv pip ... --python ~/.venv/bin/python`.

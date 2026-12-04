@@ -43,3 +43,9 @@ prepare_solti_user_path_prepend:
   - "{{ prepare_solti_user_brew_prefix }}/bin"
   - "{{ prepare_solti_user_brew_prefix }}/sbin"
   - "$HOME/.orbstack/bin"                       # docker, docker compose
+
+# ── Docker config for SSH sessions (Darwin) ──────────────────────────────────
+# ~/.docker/config.json usually has credsStore=osxkeychain (Docker Desktop leftover); the
+# keychain is locked to non-GUI sessions, so every pull over SSH fails — even public images.
+# SSH sessions get their own DOCKER_CONFIG without a credsStore: anonymous pulls, GUI unchanged.
+prepare_solti_user_docker_ssh_config: "{{ ansible_facts['user_dir'] }}/.docker-ssh"

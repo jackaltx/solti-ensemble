@@ -12,5 +12,29 @@
       {% if ansible_facts['os_family'] == 'Darwin' %}
       # macOS fork-safety: stops "worker was found in a dead state" in ansible workers
       export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
+      # SSH sessions: Docker config without the osxkeychain credsStore (keychain is locked here)
+      if [[ -n "$SSH_CONNECTION" ]]; then
+        export DOCKER_CONFIG="{{ prepare_solti_user_docker_ssh_config }}"
+      fi
       {% endif %}
+  become: false
+
+- name: Docker config dir for SSH sessions
+  when: ansible_facts['os_family'] == 'Darwin'
+  ansible.builtin.file:
+    path: "{{ prepare_solti_user_docker_ssh_config }}"
+    state: directory
+    mode: "0700"
+  become: false
+
+# No credsStore → anonymous pulls. But a config with no auths AND no credsStore makes the CLI
+# auto-detect docker-credential-osxkeychain on PATH; a placeholder auths entry turns that off.
+# cliPluginsExtraDirs keeps `docker compose` (plugins live under ~/.docker/cli-plugins).
+# currentContext left unset → /var/run/docker.sock → OrbStack.
+- name: Docker config for SSH sessions
+  when: ansible_facts['os_family'] == 'Darwin'
+  ansible.builtin.copy:
+    dest: "{{ prepare_solti_user_docker_ssh_config }}/config.json"
+    mode: "0600"
+    content: "{{ {'auths': {'placeholder.invalid': {}}, 'cliPluginsExtraDirs': [ansible_facts['user_dir'] ~ '/.docker/cli-plugins']} | to_nice_json }}\n"
   become: false
