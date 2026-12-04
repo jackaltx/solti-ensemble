@@ -64,6 +64,14 @@ None.
   SSH. Fine for a dev laptop — wake it first, or keep it awake for a remote run:
   `ssh jackbook15.local 'nohup caffeinate -u -t 600 >/dev/null 2>&1 &'`.
   `verify_1` uses `docker info` with a 20s timeout to catch this (`docker compose version` is client-only).
+- **OrbStack privileged helper needs a one-time admin login.** Container domains
+  (`http://<svc>.local`, `https://<svc>.orb.local`) are routed by OrbStack's helper, which also
+  trusts its local HTTPS CA. Until it is authorized (OrbStack prompts for an admin password;
+  GUI only, can't be automated over SSH), containers run and `docker ps` looks healthy but browsers
+  can't reach them. Also needs Settings → "Allow access to container domains" on.
+- **Brave can't reach container domains** (`ERR_ADDRESS_UNREACHABLE`, both http and https);
+  Safari works. Open, not a blocker. Suspects: macOS Local Network permission for Brave
+  (Privacy & Security → Local Network; container IPs are 192.168.138.x), then Brave secure DNS.
 - **Image pulls over SSH and the keychain.** `~/.docker/config.json` has `credsStore: osxkeychain`
   (Docker Desktop leftover) and the keychain is locked to non-GUI sessions, so every pull over SSH
   failed, even public images. SSH sessions get `DOCKER_CONFIG=~/.docker-ssh` (set in the `.zshenv`
