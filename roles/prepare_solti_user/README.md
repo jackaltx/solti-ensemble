@@ -1,0 +1,61 @@
+# prepare_solti_user
+
+Makes a user account ready to run the Solti collections: Homebrew + packages, a uv-managed
+Python venv, and a PATH that non-interactive SSH sessions (i.e. Ansible) can see.
+Runs entirely as the user — no sudo.
+
+Supported: **macOS (Darwin)**. Linux is the long-term goal: add `tasks/packages_<os_family>.yml`
+and widen the OS assert in `tasks/main.yml`; `venv.yml` and `shell_env.yml` are already OS-neutral
+(Linux will want `prepare_solti_user_shell_env_file` pointed at a bash file).
+
+## Lifecycle
+
+```bash
+cd solti-ensemble
+./manage-feature.sh -i inventory/hosts/jackbook15.yml prepare_solti_user present
+./manage-feature.sh -i inventory/hosts/jackbook15.yml prepare_solti_user verify
+./manage-feature.sh -i inventory/hosts/jackbook15.yml prepare_solti_user absent   # removes the shell block only
+```
+
+`present` does, in order:
+
+1. **Darwin packages** — require Xcode CLT; install Homebrew if missing; brew formulae + casks.
+2. **Shell env** — managed block in `~/.zshenv`: PATH (`~/.local/bin`, brew, `~/.orbstack/bin`)
+   and `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`. zsh reads `~/.zshenv` for every shell, including
+   `ssh host cmd`, which is what makes `docker`, `brew`, `uv`, `git-crypt` work over SSH.
+3. **venv** — install uv (astral installer, `~/.local/bin`), `uv python install`, `uv venv`,
+   `uv pip install` the package list. Packages are unpinned; first install resolves latest.
+
+`verify` levels: `verify_0_install` (every package present in the venv),
+`verify_1_ssh_path` (tools on the non-interactive PATH, `docker compose` answers, venv imports).
+
+## Key Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `prepare_solti_user_venv` | `~/.venv` | venv path (`.zshrc` auto-activates it on jackbook15) |
+| `prepare_solti_user_python` | `3.12` | uv-managed Python version |
+| `prepare_solti_user_venv_packages` | ansible, ansible-lint, molecule, molecule-plugins, dnspython, hvac, jmespath, matrix-nio, proxmoxer, requests, docker | solti essentials |
+| `prepare_solti_user_venv_packages_extra` | `[]` | per-host additions |
+| `prepare_solti_user_venv_upgrade` | `false` | `true` → `uv pip install --upgrade` |
+| `prepare_solti_user_brew_formulae` / `_casks` | gh, git-crypt, tree / orbstack | solti essentials |
+| `prepare_solti_user_brew_formulae_extra` / `_casks_extra` | `[]` | personal apps (host vars) |
+| `prepare_solti_user_shell_env_file` | `~/.zshenv` | where the PATH block goes |
+
+## Credentials
+
+None.
+
+## Gotchas
+
+- **Inventory must set `ansible_become: false`.** `manage-feature.sh` plays use `become: true`;
+  on a Mac that means a sudo password prompt, and brew refuses to run as root. The host
+  variable overrides the play keyword.
+- **Fresh Mac:** the Homebrew installer needs sudo. Unless sudo is passwordless, the role stops
+  with the one-line manual install command; run it on the Mac once, then re-run the role.
+  Xcode CLT is the same: `xcode-select --install` by hand first.
+- **No collection installs:** the `ansible` package already bundles `community.general`,
+  `community.hashi_vault` and `community.docker`.
+- **`.zshrc` is not managed.** Prompt and venv auto-activation stay hand-written; activate the venv
+  *after* setting `PROMPT` so `deactivate` restores it.
+- `uv venv` venvs have no `pip`; use `uv pip ... --python ~/.venv/bin/python`.

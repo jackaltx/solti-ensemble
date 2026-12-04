@@ -1,0 +1,45 @@
+---
+- name: Check for uv
+  ansible.builtin.stat:
+    path: "{{ ansible_facts['user_dir'] }}/.local/bin/uv"
+  register: _psu_uv
+  become: false
+
+# UV_NO_MODIFY_PATH: shell_env.yml owns PATH; don't let the installer edit rc files.
+- name: Install uv (user scope, ~/.local/bin)
+  when: not _psu_uv.stat.exists
+  ansible.builtin.shell: |
+    set -o pipefail
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+  args:
+    executable: /bin/bash
+  environment:
+    UV_NO_MODIFY_PATH: "1"
+  changed_when: true
+  become: false
+
+- name: Set uv path
+  ansible.builtin.set_fact:
+    _psu_uv_bin: "{{ ansible_facts['user_dir'] }}/.local/bin/uv"
+
+- name: Install Python {{ prepare_solti_user_python }} (uv-managed)
+  ansible.builtin.command: "{{ _psu_uv_bin }} python install {{ prepare_solti_user_python }}"
+  register: _psu_py
+  changed_when: "'Installed' in _psu_py.stderr"
+  become: false
+
+- name: Create venv
+  ansible.builtin.command:
+    cmd: "{{ _psu_uv_bin }} venv --python {{ prepare_solti_user_python }} {{ prepare_solti_user_venv }}"
+    creates: "{{ prepare_solti_user_venv }}/bin/python"
+  become: false
+
+- name: Install venv packages
+  ansible.builtin.command:
+    argv: >-
+      {{ [_psu_uv_bin, 'pip', 'install', '--python', prepare_solti_user_venv ~ '/bin/python']
+         + (['--upgrade'] if prepare_solti_user_venv_upgrade | bool else [])
+         + prepare_solti_user_venv_packages + prepare_solti_user_venv_packages_extra }}
+  register: _psu_pip
+  changed_when: "'Installed' in _psu_pip.stderr or 'Uninstalled' in _psu_pip.stderr"
+  become: false

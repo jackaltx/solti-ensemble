@@ -1,0 +1,30 @@
+---
+- name: Validate state parameter
+  ansible.builtin.assert:
+    that: prepare_solti_user_state in ['present', 'absent']
+    fail_msg: "prepare_solti_user_state must be present or absent"
+
+- name: Check OS family is supported
+  ansible.builtin.assert:
+    that: ansible_facts['os_family'] in ['Darwin']
+    fail_msg: >-
+      prepare_solti_user supports Darwin only so far (got {{ ansible_facts['os_family'] }}).
+      Add tasks/packages_{{ ansible_facts['os_family'] }}.yml to extend it.
+
+- name: Prepare solti user
+  when: prepare_solti_user_state == 'present'
+  block:
+    - name: OS packages
+      ansible.builtin.include_tasks: "packages_{{ ansible_facts['os_family'] }}.yml"
+    - name: Shell environment
+      ansible.builtin.include_tasks: shell_env.yml
+    - name: Python venv
+      ansible.builtin.include_tasks: venv.yml
+
+- name: Remove managed shell block
+  when: prepare_solti_user_state == 'absent'
+  ansible.builtin.blockinfile:
+    path: "{{ prepare_solti_user_shell_env_file }}"
+    marker: "# {mark} solti prepare_solti_user (ansible managed)"
+    state: absent
+  become: false

@@ -1,0 +1,18 @@
+---
+- name: List venv packages
+  ansible.builtin.command: >-
+    {{ ansible_facts['user_dir'] }}/.local/bin/uv pip list
+    --python {{ prepare_solti_user_venv }}/bin/python --format json
+  register: _psu_list
+  changed_when: false
+  become: false
+
+- name: Assert every venv package is installed
+  vars:
+    _have: "{{ _psu_list.stdout | from_json | map(attribute='name') | map('lower') | list }}"
+    _want: "{{ (prepare_solti_user_venv_packages + prepare_solti_user_venv_packages_extra)
+               | map('regex_replace', '[\\[<>=~!;].*$', '') | map('lower') | list }}"
+  ansible.builtin.assert:
+    that: _want | difference(_have) | length == 0
+    fail_msg: "Missing from venv: {{ _want | difference(_have) }}"
+    success_msg: "venv has all {{ _want | length }} packages"

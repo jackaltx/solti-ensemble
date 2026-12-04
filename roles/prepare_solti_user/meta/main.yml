@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  author: jackaltx
+  description: Prepare a user account to run the Solti collections (brew, uv venv, shell PATH)
+  company: lavnet.net
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: macOS
+      versions:
+        - all
+  galaxy_tags:
+    - workstation
+    - venv
+    - homebrew
+dependencies: []

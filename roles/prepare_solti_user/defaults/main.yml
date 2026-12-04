@@ -1,0 +1,45 @@
+---
+# prepare_solti_user — make a user account ready to run the Solti collections.
+# Lifecycle: present | absent (absent only removes the managed shell block).
+prepare_solti_user_state: present
+
+# ── Python venv (managed with uv, user scope, no sudo) ───────────────────────
+prepare_solti_user_python: "3.12"
+prepare_solti_user_venv: "{{ ansible_facts['user_dir'] }}/.venv"
+prepare_solti_user_venv_upgrade: false          # true → uv pip install --upgrade
+
+# Unpinned on purpose: uv resolves latest on first install. Pin here if something breaks.
+prepare_solti_user_venv_packages:
+  - ansible                 # bundles community.general, community.hashi_vault, community.docker
+  - ansible-lint
+  - molecule
+  - molecule-plugins
+  - dnspython
+  - hvac                    # HashiVault lookups
+  - jmespath
+  - matrix-nio              # solti-matrix-mgr
+  - proxmoxer               # solti-platforms
+  - requests
+  - docker                  # Docker SDK — community.docker container modules (solti-docker)
+prepare_solti_user_venv_packages_extra: []      # per-host additions
+
+# ── Homebrew (Darwin) ────────────────────────────────────────────────────────
+prepare_solti_user_brew_prefix: "{{ '/opt/homebrew' if ansible_facts['architecture'] == 'arm64' else '/usr/local' }}"
+prepare_solti_user_brew_formulae:               # solti essentials
+  - gh
+  - git-crypt
+  - tree
+prepare_solti_user_brew_casks:
+  - orbstack                # Docker host for solti-docker on macOS
+prepare_solti_user_brew_formulae_extra: []      # personal apps → host vars
+prepare_solti_user_brew_casks_extra: []
+
+# ── Shell environment ────────────────────────────────────────────────────────
+# Written to a file read by NON-interactive shells too, so ansible/SSH sessions
+# see brew, uv and docker. zsh reads ~/.zshenv for every invocation.
+prepare_solti_user_shell_env_file: "{{ ansible_facts['user_dir'] }}/.zshenv"
+prepare_solti_user_path_prepend:
+  - "$HOME/.local/bin"                          # uv, uv-managed python
+  - "{{ prepare_solti_user_brew_prefix }}/bin"
+  - "{{ prepare_solti_user_brew_prefix }}/sbin"
+  - "$HOME/.orbstack/bin"                       # docker, docker compose

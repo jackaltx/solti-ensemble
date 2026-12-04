@@ -1,0 +1,25 @@
+---
+# Runs through ansible's own non-interactive SSH session: if PATH is right here,
+# it is right for every playbook that targets this user.
+- name: Tools resolve on the non-interactive PATH
+  ansible.builtin.shell: |
+    for t in {{ (['uv'] + (['brew', 'docker'] if ansible_facts['os_family'] == 'Darwin' else [])) | join(' ') }}; do
+      command -v "$t" || { echo "MISSING: $t"; exit 1; }
+    done
+  register: _psu_which
+  changed_when: false
+  become: false
+
+- name: Docker answers (OrbStack running)
+  when: ansible_facts['os_family'] == 'Darwin'
+  ansible.builtin.command: docker compose version
+  timeout: 30
+  changed_when: false
+  become: false
+
+- name: venv python imports the solti modules
+  ansible.builtin.command: >-
+    {{ prepare_solti_user_venv }}/bin/python -c
+    "import ansible, docker, hvac, requests, jmespath, dns; print('imports ok')"
+  changed_when: false
+  become: false
