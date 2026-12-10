@@ -1,0 +1,50 @@
+---
+# socket_bind.yml — pin the addresses systemd's mariadb.socket listens on.
+#
+# Why: Debian's mariadb.socket (socket activation) listens on ListenStream=3306,
+# i.e. every interface, and that overrides `bind-address` in my.cnf — mariadbd
+# inherits the socket instead of binding its own. Found on fleur 2026-12-10: 3306
+# open to the internet despite bind-address = 127.0.0.1.
+#
+# Standalone (ISPConfig-installed MariaDB, no full role run):
+#   ./manage-feature.sh -h fleur mariadb socket_bind
+# Also included from main.yml when mariadb_socket_listen is set.
+#
+# Empty mariadb_socket_listen = leave the distro unit alone.
+
+- name: Check for a mariadb.socket unit
+  ansible.builtin.stat:
+    path: /lib/systemd/system/mariadb.socket
+  register: mariadb_socket_unit
+  when: mariadb_socket_listen | length > 0
+
+- name: Pin mariadb.socket listen addresses
+  when:
+    - mariadb_socket_listen | length > 0
+    - mariadb_socket_unit.stat.exists
+  block:
+    - name: Create mariadb.socket drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/mariadb.socket.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy mariadb.socket listen drop-in
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/mariadb.socket.d/{{ mariadb_socket_dropin }}"
+        content: |
+          # Managed by Ansible (solti-ensemble mariadb/socket_bind.yml)
+          [Socket]
+          ListenStream=
+          {% for addr in mariadb_socket_listen %}
+          ListenStream={{ addr }}
+          {% endfor %}
+        owner: root
+        group: root
+        mode: "0644"
+      notify: rebind mariadb socket
+
+- name: Apply socket change now
+  ansible.builtin.meta: flush_handlers

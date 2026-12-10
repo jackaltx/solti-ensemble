@@ -12,3 +12,9 @@ mariadb_datadir: "{{ (ansible_os_family == 'Debian') | ternary('/var/lib/mysql',
 mysql_users: []  # List of users: [{user: name, password: pass}]
 mysql_user_file_path: "/root/.mariadb_users_{{ ansible_date_time.iso8601 }}"
 mysql_local_file_path: "./data/mariadb_users_{{ ansible_date_time.iso8601 }}"
+
+# systemd mariadb.socket listen addresses (tasks/socket_bind.yml). The distro unit
+# listens on 3306 on every interface and ignores bind-address. Empty = don't touch.
+# Loopback only: ["@mariadb", "/run/mysqld/mysqld.sock", "127.0.0.1:3306"]
+mariadb_socket_listen: []
+mariadb_socket_dropin: local-only.conf

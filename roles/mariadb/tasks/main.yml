@@ -76,6 +76,10 @@
             msg: "MySQL password is valid, continuing with playbook"
           when: mysql_check.rc == 0
 
+    - name: Pin mariadb.socket listen addresses
+      include_tasks: socket_bind.yml
+      when: mariadb_socket_listen | length > 0
+
     # ................................................
     - name: Configure MariaDB security
       include_tasks: secure.yml
