@@ -4,11 +4,15 @@
     name: mariadb
     state: restarted
 
-# mariadb.socket can't restart while mariadb.service holds it ("already active,
-# refusing"): stop the service, reload, restart the socket, then start the service.
-- name: Reload systemd for mariadb socket
+# mariadb.socket can't (re)start while mariadb.service is active ("already active,
+# refusing"), and while the socket listens any client connection re-activates the
+# service. So: stop the socket FIRST (nothing can wake the service), then the
+# service; reload; start the socket, then the service. (fleur 2026-12-10: stopping
+# only the service lost the race to telegraf/postfix within a second.)
+- name: Stop mariadb.socket for rebind
   ansible.builtin.systemd:
-    daemon_reload: true
+    name: mariadb.socket
+    state: stopped
   listen: rebind mariadb socket
 
 - name: Stop mariadb for socket rebind
@@ -17,10 +21,15 @@
     state: stopped
   listen: rebind mariadb socket
 
-- name: Restart mariadb.socket
+- name: Reload systemd for mariadb socket
+  ansible.builtin.systemd:
+    daemon_reload: true
+  listen: rebind mariadb socket
+
+- name: Start mariadb.socket
   ansible.builtin.systemd:
     name: mariadb.socket
-    state: restarted
+    state: started
   listen: rebind mariadb socket
 
 - name: Start mariadb after socket rebind
