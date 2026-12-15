@@ -17,7 +17,8 @@
   ansible.builtin.set_fact:
     _checks:
       x11forwarding_no:       "{{ 'x11forwarding no' in _effective_config.stdout | lower }}"
-      permitrootlogin_safe:   "{{ 'permitrootlogin prohibit-password' in _effective_config.stdout | lower }}"
+      # sshd -T prints prohibit-password as its older alias without-password (e.g. Debian 13)
+      permitrootlogin_safe:   "{{ (_effective_config.stdout | lower) is search('permitrootlogin (prohibit-password|without-password)') }}"
       permitemptypasswords_no: "{{ 'permitemptypasswords no' in _effective_config.stdout | lower }}"
       maxauthtries_low:       "{{ 'maxauthtries 3' in _effective_config.stdout | lower }}"
       allowtcpforwarding_no:  "{{ 'allowtcpforwarding no' in _effective_config.stdout | lower }}"
