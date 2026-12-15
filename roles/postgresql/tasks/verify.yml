@@ -1,0 +1,60 @@
+---
+# Check: server running; each database exists with the requested encoding/collation; each
+# database owner that has a password can log in over 127.0.0.1.
+#   include_role: name=jackaltx.solti_ensemble.postgresql tasks_from=verify
+# postgresql.service is only a wrapper that exits; the servers are postgresql@<ver>-<cluster>
+- name: List the clusters
+  ansible.builtin.command:
+    cmd: pg_lsclusters --no-header
+  register: _pg_clusters
+  changed_when: false
+
+- name: Every cluster is online
+  ansible.builtin.assert:
+    that:
+      - _pg_clusters.stdout_lines | length > 0
+      - _pg_clusters.stdout_lines | reject('search', ' online ') | list | length == 0
+    fail_msg: "PostgreSQL clusters not all online: {{ _pg_clusters.stdout_lines }}"
+    success_msg: "clusters online: {{ _pg_clusters.stdout_lines | length }}"
+
+- name: Read database encoding and collation
+  community.postgresql.postgresql_query:
+    login_db: postgres
+    query: >-
+      SELECT datname, pg_encoding_to_char(encoding) AS encoding, datcollate, datctype
+      FROM pg_database WHERE datname = %(name)s
+    named_args:
+      name: "{{ item.name }}"
+  loop: "{{ postgresql_databases }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _pg_dbs
+  become: true
+  become_user: postgres
+
+- name: Databases exist with the requested settings
+  ansible.builtin.assert:
+    that:
+      - item.query_result | length == 1
+      - item.query_result[0].encoding == (item.item.encoding | default('UTF8'))
+      - item.item.lc_collate is not defined or item.query_result[0].datcollate == item.item.lc_collate
+      - item.item.lc_ctype is not defined or item.query_result[0].datctype == item.item.lc_ctype
+    fail_msg: "database {{ item.item.name }}: {{ item.query_result }}"
+    quiet: true
+  loop: "{{ _pg_dbs.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Owners log in over 127.0.0.1 with their password
+  community.postgresql.postgresql_query:
+    login_host: 127.0.0.1
+    login_user: "{{ item.owner }}"
+    login_password: "{{ (postgresql_users | selectattr('name', 'equalto', item.owner) | first).password }}"
+    login_db: "{{ item.name }}"
+    query: SELECT current_user, current_database()
+  loop: "{{ postgresql_databases | selectattr('owner', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.owner }}@{{ item.name }}"
+  when: postgresql_users | selectattr('name', 'equalto', item.owner) | selectattr('password', 'defined') | list | length > 0
+  no_log: "{{ postgresql_no_log }}"
+  changed_when: false

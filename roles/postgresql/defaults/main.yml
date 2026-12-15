@@ -1,0 +1,21 @@
+---
+postgresql_state: present          # present | absent
+
+# Roles (users) and databases. Passwords come from your secret store; never commit them.
+#   postgresql_users:
+#     - name: synapse
+#       password: "{{ my_secret }}"
+#   postgresql_databases:
+#     - name: synapse
+#       owner: synapse
+#       encoding: UTF8
+#       lc_collate: C              # Synapse requires C collation and ctype
+#       lc_ctype: C
+#       template: template0        # needed when collation differs from template1
+postgresql_users: []
+postgresql_databases: []
+
+# absent: also delete the cluster's data (/var/lib/postgresql). Default keeps it.
+postgresql_remove_data: false
+
+postgresql_no_log: "{{ mylab_nolog | default(true) }}"

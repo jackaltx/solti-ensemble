@@ -1,0 +1,14 @@
+---
+- name: Only Debian-family hosts for now
+  ansible.builtin.assert:
+    that: ansible_facts['os_family'] == 'Debian'
+    fail_msg: "postgresql role supports Debian/Ubuntu only (got {{ ansible_facts['os_family'] }})"
+    quiet: true
+
+- name: Install and configure PostgreSQL
+  ansible.builtin.include_tasks: present.yml
+  when: postgresql_state == 'present'
+
+- name: Remove PostgreSQL
+  ansible.builtin.include_tasks: absent.yml
+  when: postgresql_state == 'absent'
