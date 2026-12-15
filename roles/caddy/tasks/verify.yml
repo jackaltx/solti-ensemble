@@ -1,0 +1,43 @@
+---
+# Check: service running, Caddyfile valid, each plugin present, listed URLs answer.
+#   include_role: name=jackaltx.solti_ensemble.caddy tasks_from=verify
+- name: Gather service states
+  ansible.builtin.service_facts:
+
+- name: Caddy is running
+  ansible.builtin.assert:
+    that: ansible_facts.services['caddy.service'].state == 'running'
+    fail_msg: caddy.service is not running
+    quiet: true
+
+- name: Caddyfile is valid
+  ansible.builtin.command:
+    cmd: caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  environment: "{{ caddy_environment }}"
+  # as the service user: validate opens the log files, and files it creates must be caddy's
+  become: true
+  become_user: caddy
+  changed_when: false
+  no_log: "{{ caddy_no_log }}"
+
+- name: Read the build's modules
+  ansible.builtin.command:
+    cmd: caddy list-modules --packages
+  register: _caddy_verify_modules
+  changed_when: false
+
+- name: Plugins are in the build
+  ansible.builtin.assert:
+    that: item in _caddy_verify_modules.stdout
+    fail_msg: "plugin {{ item }} missing from the running caddy binary"
+    quiet: true
+  loop: "{{ caddy_plugins }}"
+
+- name: URLs answer
+  ansible.builtin.uri:
+    url: "{{ item.url }}"
+    status_code: "{{ item.status | default(200) }}"
+    validate_certs: "{{ item.validate_certs | default(true) }}"
+  loop: "{{ caddy_verify_urls }}"
+  loop_control:
+    label: "{{ item.url }}"

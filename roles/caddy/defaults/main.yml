@@ -1,0 +1,25 @@
+---
+caddy_state: present            # present | absent
+
+# The Caddyfile is the caller's: a template path (e.g. "{{ playbook_dir }}/templates/site.Caddyfile.j2").
+caddy_caddyfile_template: ""    # required with present
+
+# Plugins (caddyserver.com download page names). Non-empty = install a custom build with them,
+# kept across package upgrades with dpkg-divert + update-alternatives (Caddy's documented method).
+#   caddy_plugins: [github.com/caddy-dns/cloudflare]
+caddy_plugins: []
+caddy_arch: "{{ 'arm64' if ansible_facts['architecture'] in ['aarch64', 'arm64'] else 'amd64' }}"
+
+# Environment for the service (secrets such as a DNS API token), written to a 0600 systemd
+# drop-in and read by the Caddyfile as {env.NAME}.
+#   caddy_environment: { CLOUDFLARE_API_TOKEN: "{{ my_token }}" }
+caddy_environment: {}
+
+caddy_log_dir: /var/log/caddy
+caddy_log_dir_group: caddy      # e.g. a group Alloy reads logs with
+caddy_package_state: present
+
+# verify: URLs to fetch after the checks below, each {url:, status: (default 200)}
+caddy_verify_urls: []
+
+caddy_no_log: "{{ mylab_nolog | default(true) }}"

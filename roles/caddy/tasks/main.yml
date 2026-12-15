@@ -1,0 +1,14 @@
+---
+- name: Only Debian-family hosts for now
+  ansible.builtin.assert:
+    that: ansible_facts['os_family'] == 'Debian'
+    fail_msg: "caddy role supports Debian/Ubuntu only (got {{ ansible_facts['os_family'] }})"
+    quiet: true
+
+- name: Install and configure Caddy
+  ansible.builtin.include_tasks: present.yml
+  when: caddy_state == 'present'
+
+- name: Remove Caddy
+  ansible.builtin.include_tasks: absent.yml
+  when: caddy_state == 'absent'

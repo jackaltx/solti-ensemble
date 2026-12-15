@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  role_name: caddy
+  author: jackaltx
+  description: Caddy from its Debian repository, optional plugin build kept across upgrades, caller's Caddyfile
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Debian
+      versions: [bookworm, trixie]
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

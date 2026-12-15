@@ -1,0 +1,53 @@
+---
+# caddyserver.com/docs/build, "Package support files for custom builds": divert the package's
+# binary, install the custom one as an alternative with higher priority.
+- name: Read the plugins the current build has
+  ansible.builtin.command:
+    cmd: caddy list-modules --packages
+  register: _caddy_modules
+  changed_when: false
+  failed_when: false
+
+- name: Download a build with the plugins (only when one is missing)
+  ansible.builtin.get_url:
+    url: "https://caddyserver.com/api/download?os=linux&arch={{ caddy_arch }}{% for p in caddy_plugins %}&p={{ p | urlencode }}{% endfor %}"
+    dest: /usr/bin/caddy.custom.new
+    mode: "0755"
+    force: true
+  register: _caddy_download
+  when: caddy_plugins | reject('in', _caddy_modules.stdout) | list | length > 0
+
+- name: Divert the package's binary to /usr/bin/caddy.default
+  community.general.dpkg_divert:
+    path: /usr/bin/caddy
+    divert: /usr/bin/caddy.default
+    rename: true
+  when: _caddy_download is changed
+
+- name: Install the custom build as /usr/bin/caddy.custom
+  ansible.builtin.copy:
+    src: /usr/bin/caddy.custom.new
+    dest: /usr/bin/caddy.custom
+    remote_src: true
+    mode: "0755"
+  when: _caddy_download is changed
+
+- name: Remove the download
+  ansible.builtin.file:
+    path: /usr/bin/caddy.custom.new
+    state: absent
+
+- name: Register both binaries as alternatives (custom preferred)
+  community.general.alternatives:
+    name: caddy
+    link: /usr/bin/caddy
+    path: "{{ item.path }}"
+    priority: "{{ item.priority }}"
+  loop:
+    - { path: /usr/bin/caddy.default, priority: 10 }
+    - { path: /usr/bin/caddy.custom, priority: 50 }
+  when: _caddy_download is changed
+
+- name: Note that the binary changed (restart needed)
+  ansible.builtin.set_fact:
+    _caddy_plugins_changed: "{{ _caddy_download is changed }}"

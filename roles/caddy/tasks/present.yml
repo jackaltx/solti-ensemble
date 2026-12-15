@@ -1,0 +1,112 @@
+---
+- name: A Caddyfile template is required
+  ansible.builtin.assert:
+    that: caddy_caddyfile_template | length > 0
+    fail_msg: "set caddy_caddyfile_template to your Caddyfile template"
+    quiet: true
+
+# Repository from caddyserver.com/docs/install (Debian); deb822 takes the armored key by URL,
+# so the host needs no gpg.
+- name: Add the Caddy stable repository
+  ansible.builtin.deb822_repository:
+    name: caddy-stable
+    types: [deb]
+    uris: [https://dl.cloudsmith.io/public/caddy/stable/deb/debian]
+    suites: [any-version]
+    components: [main]
+    signed_by: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
+    state: present
+
+- name: Install the caddy package (service, user, directories)
+  ansible.builtin.apt:
+    name: caddy
+    state: "{{ caddy_package_state }}"
+    update_cache: true
+
+- name: Custom build with plugins
+  ansible.builtin.include_tasks: plugins.yml
+  when: caddy_plugins | length > 0
+
+- name: Log directory
+  ansible.builtin.file:
+    path: "{{ caddy_log_dir }}"
+    state: directory
+    owner: caddy
+    group: "{{ caddy_log_dir_group }}"
+    mode: "0750"
+
+- name: Service environment drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/caddy.service.d
+    state: directory
+    mode: "0755"
+
+- name: Service environment (secrets; 0600)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/caddy.service.d/environment.conf
+    content: |
+      # Managed by Ansible (solti-ensemble caddy)
+      [Service]
+      {% for name, value in caddy_environment.items() %}
+      Environment="{{ name }}={{ value }}"
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: "{{ caddy_no_log }}"
+  register: _caddy_env
+  when: caddy_environment | length > 0
+
+- name: Reload systemd after an environment change
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: _caddy_env is changed
+
+- name: Write the Caddyfile
+  ansible.builtin.template:
+    src: "{{ caddy_caddyfile_template }}"
+    dest: /etc/caddy/Caddyfile
+    owner: root
+    group: caddy
+    mode: "0640"
+  register: _caddy_file
+
+- name: Validate the Caddyfile (with the service environment)
+  ansible.builtin.command:
+    cmd: caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  environment: "{{ caddy_environment }}"
+  # as the service user: validate opens the log files, and files it creates must be caddy's
+  become: true
+  become_user: caddy
+  changed_when: false
+  no_log: "{{ caddy_no_log }}"
+  when: _caddy_file is changed or _caddy_env is changed
+
+- name: Log files belong to caddy (an earlier root-run validate could have created them)
+  ansible.builtin.file:
+    path: "{{ caddy_log_dir }}"
+    state: directory
+    owner: caddy
+    group: "{{ caddy_log_dir_group }}"
+    recurse: true
+
+- name: Enable and start Caddy
+  ansible.builtin.systemd_service:
+    name: caddy
+    state: started
+    enabled: true
+
+# A new environment needs a restart; a new Caddyfile only a reload (no dropped connections)
+- name: Restart Caddy (environment changed)
+  ansible.builtin.systemd_service:
+    name: caddy
+    state: restarted
+  when: _caddy_env is changed or (_caddy_plugins_changed | default(false))
+
+- name: Reload Caddy (Caddyfile changed)
+  ansible.builtin.systemd_service:
+    name: caddy
+    state: reloaded
+  when:
+    - _caddy_file is changed
+    - not (_caddy_env is changed or (_caddy_plugins_changed | default(false)))
