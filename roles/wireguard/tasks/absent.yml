@@ -1,7 +1,7 @@
 ---
 - name: Stop Wireguard service
   ansible.builtin.systemd:
-    name: wg-quick@wg0
+    name: "wg-quick@{{ wireguard_interface }}"
     state: stopped
     enabled: false
   become: true
@@ -28,7 +28,9 @@
   when: ansible_os_family == 'RedHat'
   become: true
 
-- name: Remove data file
+- name: Remove the old controller key copy (older versions of this role wrote it)
   ansible.builtin.file:
     path: "./data/wireguard_keys.yml"
     state: absent
+  delegate_to: localhost
+  become: false

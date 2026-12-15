@@ -28,28 +28,28 @@
   ansible.builtin.file:
     path: /etc/wireguard
     state: directory
-    mode: "0755"
+    mode: "0700"
   become: true
 
-- name: Test if /etc/wireguard/public.key exists
+- name: Write the given private key
+  ansible.builtin.copy:
+    content: "{{ wireguard_private_key | trim }}\n"
+    dest: /etc/wireguard/private.key
+    mode: "0600"
+  become: true
+  no_log: "{{ wireguard_no_log }}"
+  when: wireguard_private_key | length > 0
+
+- name: Test if /etc/wireguard/private.key exists
   ansible.builtin.stat:
-    path: /etc/wireguard/public.key
+    path: /etc/wireguard/private.key
   register: wg_exists
   become: true
 
-- name: Generate Wireguard keys
+- name: Generate a private key (no wireguard_private_key given)
   ansible.builtin.shell:
-    cmd: "wg genkey | tee /etc/wireguard/private.key | wg pubkey > /etc/wireguard/public.key"
+    cmd: "umask 077 && wg genkey > /etc/wireguard/private.key"
   when: not wg_exists.stat.exists
-  become: true
-
-- name: Set Wireguard key permissions
-  ansible.builtin.file:
-    path: "/etc/wireguard/{{ item }}"
-    mode: "0600"
-  with_items:
-    - private.key
-    - public.key
   become: true
 
 - name: Read private key
@@ -57,34 +57,40 @@
     path: /etc/wireguard/private.key
   register: private_key_content
   become: true
+  no_log: "{{ wireguard_no_log }}"
 
-- name: Read public key
-  ansible.builtin.slurp:
-    path: /etc/wireguard/public.key
-  register: public_key_content
+- name: Derive the public key
+  ansible.builtin.command:
+    cmd: wg pubkey
+    stdin: "{{ private_key_content['content'] | b64decode | trim }}"
+  register: wireguard_public_key
+  changed_when: false
+  no_log: "{{ wireguard_no_log }}"
+
+- name: Save the public key
+  ansible.builtin.copy:
+    content: "{{ wireguard_public_key.stdout }}\n"
+    dest: /etc/wireguard/public.key
+    mode: "0644"
   become: true
 
 # ...................................................................
-# local copy for V&V
-- name: Ensure data directory exists
-  ansible.builtin.file:
-    path: "./data"
-    state: directory
-    mode: "0755"
-
-- name: Save keys to data file
-  ansible.builtin.copy:
-    content: |
-      wireguard_keys:
-        private_key: "{{ private_key_content['content'] | b64decode | trim }}"
-        public_key: "{{ public_key_content['content'] | b64decode | trim }}"
-    dest: "./data/wireguard_keys.yml"
-    mode: "0600"
-
-# ...................................................................
-- name: Configure wg0.conf
+- name: Configure {{ wireguard_interface }}.conf
   ansible.builtin.template:
     src: wg0.conf.j2
-    dest: /etc/wireguard/wg0.conf
+    dest: "/etc/wireguard/{{ wireguard_interface }}.conf"
     mode: "0600"
   become: true
+  no_log: "{{ wireguard_no_log }}"
+  notify: restart wireguard
+
+- name: Enable and start wg-quick@{{ wireguard_interface }}
+  ansible.builtin.systemd_service:
+    name: "wg-quick@{{ wireguard_interface }}"
+    state: started
+    enabled: true
+  become: true
+
+- name: Show this host's public key (add it as a peer on the hub)
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} {{ wireguard_interface }} public key: {{ wireguard_public_key.stdout }}"
