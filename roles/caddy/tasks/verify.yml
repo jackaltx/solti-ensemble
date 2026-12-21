@@ -33,11 +33,18 @@
     quiet: true
   loop: "{{ caddy_plugins }}"
 
+# On a first install Caddy is still getting its certificate (DNS challenge, ~10-60 s) when
+# verify runs, and TLS fails until it has one; retry instead of failing (found on matrix2's
+# rebuild, 2026-12-21; a rerun already has the certificate, so it never waits).
 - name: URLs answer
   ansible.builtin.uri:
     url: "{{ item.url }}"
     status_code: "{{ item.status | default(200) }}"
     validate_certs: "{{ item.validate_certs | default(true) }}"
+  register: _caddy_verify_url
+  until: _caddy_verify_url is succeeded
+  retries: "{{ caddy_verify_retries }}"
+  delay: 10
   loop: "{{ caddy_verify_urls }}"
   loop_control:
     label: "{{ item.url }}"

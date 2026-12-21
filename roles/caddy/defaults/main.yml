@@ -21,5 +21,7 @@ caddy_package_state: present
 
 # verify: URLs to fetch after the checks below, each {url:, status: (default 200)}
 caddy_verify_urls: []
+# verify: tries per URL, 10 s apart (a first install waits here for its certificate)
+caddy_verify_retries: 12
 
 caddy_no_log: "{{ mylab_nolog | default(true) }}"
