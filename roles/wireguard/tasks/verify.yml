@@ -6,6 +6,7 @@
     cmd: "wg show {{ wireguard_interface }} latest-handshakes"
   register: _wg_handshakes
   changed_when: false
+  check_mode: false   # read-only; must run under --check too
   become: true
 
 - name: Read the host's clock (now, not the time facts were gathered)
@@ -13,12 +14,14 @@
     cmd: date +%s
   register: _wg_now
   changed_when: false
+  check_mode: false   # read-only; must run under --check too
 
 - name: Ping the hub over the tunnel
   ansible.builtin.command:
     cmd: "ping -c 3 -W 2 {{ wireguard_server_tunnel_ip }}"
   register: _wg_ping
   changed_when: false
+  check_mode: false   # read-only; must run under --check too
   failed_when: false
 
 - name: Assert the tunnel works

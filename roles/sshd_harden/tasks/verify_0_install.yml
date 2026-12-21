@@ -5,12 +5,14 @@
 - name: Check sshd binary
   ansible.builtin.command: which sshd
   changed_when: false
+  check_mode: false   # read-only; must run under --check too
   register: _bin
   ignore_errors: true
 
 - name: Check sshd service is active
   ansible.builtin.command: systemctl is-active {{ sshd_harden_service_name }}
   changed_when: false
+  check_mode: false   # read-only; must run under --check too
   register: _service
   ignore_errors: true
 
@@ -22,6 +24,7 @@
 - name: Validate sshd config syntax
   ansible.builtin.command: /usr/sbin/sshd -t
   changed_when: false
+  check_mode: false   # read-only; must run under --check too
   register: _syntax
   ignore_errors: true
 

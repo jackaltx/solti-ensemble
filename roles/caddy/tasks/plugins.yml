@@ -7,6 +7,7 @@
   register: _caddy_modules
   changed_when: false
   failed_when: false
+  check_mode: false   # read-only; skipped under --check, every plugin would look missing
 
 - name: Download a build with the plugins (only when one is missing)
   ansible.builtin.get_url:
@@ -30,7 +31,7 @@
     dest: /usr/bin/caddy.custom
     remote_src: true
     mode: "0755"
-  when: _caddy_download is changed
+  when: _caddy_download is changed and not ansible_check_mode   # no download under --check
 
 - name: Remove the download
   ansible.builtin.file:
@@ -46,7 +47,7 @@
   loop:
     - { path: /usr/bin/caddy.default, priority: 10 }
     - { path: /usr/bin/caddy.custom, priority: 50 }
-  when: _caddy_download is changed
+  when: _caddy_download is changed and not ansible_check_mode   # caddy.custom may not exist yet
 
 - name: Note that the binary changed (restart needed)
   ansible.builtin.set_fact:

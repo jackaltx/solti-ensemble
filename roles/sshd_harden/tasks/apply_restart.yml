@@ -24,6 +24,7 @@
 - name: Validate config one more time before restarting
   ansible.builtin.command: /usr/sbin/sshd -t
   changed_when: false
+  check_mode: false   # read-only; must run under --check too
 
 - name: Restart sshd
   ansible.builtin.systemd:
@@ -38,6 +39,7 @@
 - name: Confirm sshd is active after restart
   ansible.builtin.command: systemctl is-active {{ sshd_harden_service_name }}
   changed_when: false
+  check_mode: false   # read-only; must run under --check too
   register: _post_restart
 
 - name: Show restart result

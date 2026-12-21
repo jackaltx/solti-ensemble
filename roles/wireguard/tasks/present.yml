@@ -65,6 +65,7 @@
     stdin: "{{ private_key_content['content'] | b64decode | trim }}"
   register: wireguard_public_key
   changed_when: false
+  check_mode: false   # read-only; must run under --check too
   no_log: "{{ wireguard_no_log }}"
 
 - name: Save the public key

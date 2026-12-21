@@ -8,6 +8,7 @@
     cmd: pg_lsclusters --no-header
   register: _pg_clusters
   changed_when: false
+  check_mode: false   # read-only; must run under --check too
 
 - name: Every cluster is online
   ansible.builtin.assert:

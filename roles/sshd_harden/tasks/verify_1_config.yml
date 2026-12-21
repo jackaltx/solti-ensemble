@@ -11,6 +11,7 @@
 - name: Dump effective sshd configuration
   ansible.builtin.command: /usr/sbin/sshd -T
   changed_when: false
+  check_mode: false   # read-only; must run under --check too
   register: _effective_config
 
 - name: Check key hardening settings in effective config
