@@ -26,9 +26,9 @@ jobs:
           DEFAULT_BRANCH: test
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VALIDATE_ALL_CODEBASE: true
-          # Enable specific linters
+          # Only the linters listed run. Super-Linter refuses a mix of VALIDATE_X: true and
+          # VALIDATE_Y: false, so bash is left out by not listing it (shellcheck runs in lint.yml).
           VALIDATE_YAML: true
           VALIDATE_ANSIBLE: true
           VALIDATE_JSON: true
           VALIDATE_MARKDOWN: true
-          VALIDATE_BASH: false
