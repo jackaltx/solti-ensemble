@@ -14,7 +14,7 @@ ispconfig_profile:
     ufw:
       enabled: false
     wordpress:
-      enabled: true
+      enabled: false   # no WordPress on fleur (F10); switch on per host with fail2ban_enable_groups
 
 default_profile:
   fail2ban_jails:

@@ -46,14 +46,15 @@
 # Create action.d/abuseipdb.con for reporting
 # make this optional ??
 
-- name: Configure jail.local
+- name: Configure the AbuseIPDB action (holds the API key, root only)
   when: fail2ban_abuseipdb_enabled
   template:
     src: abuseipdb.conf.j2
     dest: /etc/fail2ban/action.d/abuseipdb.conf
     owner: root
     group: root
-    mode: "0644"
+    mode: "0600"
+  no_log: "{{ fail2ban_no_log }}"
   notify: restart fail2ban
 
 # .............................................................................
@@ -69,19 +70,6 @@
         group: root
         mode: "0755"
 
-    # Remove all current jail files except those with leading underscore
-    - name: Find current jail files
-      find:
-        paths: /etc/fail2ban/jail.d
-        patterns: "*.conf"
-        excludes: "_*.conf"
-      register: current_jail_files
-
-    - name: Remove current jail files
-      file:
-        path: "{{ item.path }}"
-        state: absent
-      loop: "{{ current_jail_files.files }}"
 
     # Deploy only the jail files from enabled profiles
     #
@@ -103,6 +91,24 @@
     - name: Print list of jails
       ansible.builtin.debug:
         var: enabled_jail_files
+
+    # Remove only the jail files that aren't enabled (and not hand-kept _*.conf or the distro's
+    # defaults-debian.conf). Removing and rewriting all of them made every run a change and a restart.
+    - name: Find current jail files
+      find:
+        paths: /etc/fail2ban/jail.d
+        patterns: "*.conf"
+        excludes: "_*.conf,defaults-debian.conf"
+      register: current_jail_files
+
+    - name: Remove jail files that are not enabled
+      file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ current_jail_files.files | rejectattr('path', 'in', enabled_jail_files | default([]) | map('regex_replace', '^', '/etc/fail2ban/jail.d/') | list) | list }}"
+      loop_control:
+        label: "{{ item.path }}"
+      notify: restart fail2ban
 
     - name: Deploy enabled jail files
       template:
@@ -154,6 +160,12 @@
 
 # =====================================================================================================
 # This section is about saving the changed configuration in git
+
+- name: Config history repository is root-only (it holds a copy of the AbuseIPDB key)
+  ansible.builtin.file:
+    path: "{{ fail2ban_git_versioning.repository_path }}"
+    mode: "0700"
+  when: fail2ban_git_versioning.enabled | bool
 
 - name: Copy updated fail2ban config files to Git repository
   shell: |

@@ -20,6 +20,22 @@
         fail2ban_jails: "{{ fail2ban_jails | combine(lookup('vars', fail2ban_jail_profile + '_profile').fail2ban_jails, recursive=True) }}"
       when: fail2ban_jail_profile is defined and fail2ban_jail_profile in ['default','ispconfig']
 
+    - name: Switch groups on or off on top of the profile
+      ansible.builtin.set_fact:
+        fail2ban_jails: >-
+          {{ fail2ban_jails | combine(
+               dict(fail2ban_enable_groups | product([{'enabled': true}]))
+               | combine(dict(fail2ban_disable_groups | product([{'enabled': false}]))),
+               recursive=True) }}
+      when: (fail2ban_enable_groups + fail2ban_disable_groups) | length > 0
+
+    - name: AbuseIPDB reporting needs its API key
+      ansible.builtin.assert:
+        that: fail2ban_abuseipdb_api | default('') | length > 0
+        fail_msg: "fail2ban_abuseipdb_enabled is true but fail2ban_abuseipdb_api is empty"
+        quiet: true
+      when: fail2ban_abuseipdb_enabled | bool
+
     - name: Print configuration profile
       ansible.builtin.debug:
         var: fail2ban_jail_profile

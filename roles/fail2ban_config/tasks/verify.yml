@@ -1,0 +1,17 @@
+---
+# verify.yml — runs verify_N_*.yml in order; each level ends with its own assert (fail-fast).
+#   include_role: name=jackaltx.solti_ensemble.fail2ban_config tasks_from=verify
+# Read-only; also runs under --check.
+- name: Find verify levels
+  ansible.builtin.find:
+    paths: "{{ role_path }}/tasks"
+    patterns: "verify_[0-9]*.yml"
+  register: _f2b_verify_levels
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+- name: Run verify levels
+  ansible.builtin.include_tasks: "{{ item }}"
+  loop: "{{ _f2b_verify_levels.files | map(attribute='path') | sort | list }}"

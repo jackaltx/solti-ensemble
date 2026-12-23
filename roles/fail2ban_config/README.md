@@ -108,53 +108,25 @@ Examples of other tools that could benefit from this approach:
 
 ## Role Variables
 
-### Backend Configuration (Journald Integration)
+### Logging and backends (two different settings)
 
-**Important**: As of 2026-01-01, this role defaults to using systemd journald for log monitoring instead of file-based polling.
+Two settings were mixed up before 2026-12-23. They do different things:
 
-```yaml
-fail2ban_jail_defaults:
-  backend: systemd  # Options: systemd, auto, polling, pyinotify, gamin
-```
+- **`fail2ban_config.logtarget`**: where fail2ban writes **its own** log (bans, unbans).
+  Default `SYSTEMD-JOURNAL`, so Grafana Alloy/Loki get the bans without reading a file. This is
+  the "journald integration".
+- **`fail2ban_jail_defaults.backend`**: how **jails read the logs they watch**. Default `auto`:
+  a jail with a `logpath` reads its files. A global `systemd` makes every jail read the journal
+  and ignore its `logpath`, so the apache, mail and ispconfig-auth jails see nothing (Apache,
+  dovecot via rsyslog and ISPConfig write files). Journal jails set it themselves: `sshd`
+  (`sshd_backend = systemd`) and `recidive`.
 
-**Backend options:**
+**recidive and the journal.** With `logtarget = SYSTEMD-JOURNAL`, recidive uses the
+`recidive-journal` filter with `backend = systemd`. In the journal a ban reads `[jail] Ban <ip>`
+at priority 4, with no `NOTICE`, so the stock recidive filter (which needs `NOTICE` and
+`journalmatch PRIORITY=5`) matches nothing.
 
-- **`systemd`** (default, recommended): Use systemd journald for log monitoring
-  - Best for systemd-based systems
-  - Better integration with modern logging infrastructure
-  - Logs automatically available to Grafana Alloy/Loki without file parsing
-  - No log rotation issues
-
-- **`auto`**: Automatically detect best backend
-  - May choose polling over systemd on some systems
-  - Less predictable behavior
-
-- **`polling`**: Poll log files directly (legacy method)
-  - Use only when systemd backend is not available
-  - Requires fail2ban to monitor log files directly
-  - Subject to log rotation issues
-
-**Journald integration benefits:**
-
-When using `backend: systemd`, fail2ban logs are automatically sent to systemd journald with structured labels:
-
-```yaml
-{
-  service_type: "fail2ban"
-  hostname: "hostname"
-  unit: "fail2ban.service"
-  transport: "journal"
-}
-```
-
-This enables:
-
-- Centralized log collection via Grafana Alloy
-- Structured querying in Loki/Grafana
-- Consistent labeling across services
-- Better observability integration
-
-**Note**: Jail and action information appears in log messages (not labels), requiring LogQL parsing:
+Loki query for bans:
 
 ```logql
 {service_type="fail2ban"}
@@ -162,6 +134,28 @@ This enables:
 ```
 
 See [solti-monitoring/roles/alloy/README.md](../../solti-monitoring/roles/alloy/README.md) for detailed Loki query examples.
+
+### Per-host settings (2026-12-23)
+
+```yaml
+fail2ban_abuseipdb_enabled: false    # on requires fail2ban_abuseipdb_api (the role fails without it)
+fail2ban_abuseipdb_api: ""           # per host: inventory (ansible-vault), Vault or a secrets file
+fail2ban_ignoreip_extra: []          # operator hosts never banned
+fail2ban_watch_default_vhost: true   # apache jails also watch /var/log/apache2/{access,error}.log
+fail2ban_enable_groups: []           # e.g. [matrix], [ftp], [wordpress] on top of the profile
+fail2ban_disable_groups: []
+fail2ban_matrix_logpath: /var/log/ispconfig/httpd/matrix.jackaltx.com/access.log
+fail2ban_verify_jails: []            # verify.yml: these jails must run
+```
+
+The `ispconfig` profile runs `base` (sshd, recidive) and `ispconfig` (ispconfig-auth, the apache
+set, dovecot, postfix-comprehensive). `ftp`, `wordpress` and `matrix` are off unless switched on.
+
+### Verify
+
+`tasks_from: verify` runs `verify_0_install.yml` (config test, service, log target) and
+`verify_1_jails.yml` (expected jails running; no blind jail: every jail has a file or journal
+matches). Read-only; works under `--check`.
 
 ### Other Key Variables
 
@@ -176,7 +170,7 @@ fail2ban_jail_defaults:
   bantime: 60m
   findtime: 30m
   maxretry: 3
-  backend: systemd                   # Backend for log monitoring
+  backend: auto                      # how jails read their logs (see above)
 
 # Git versioning
 fail2ban_git_versioning:

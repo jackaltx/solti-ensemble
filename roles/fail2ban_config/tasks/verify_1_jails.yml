@@ -1,0 +1,40 @@
+---
+# Level 1: the jails that should run do, and each one watches something.
+#   - every jail in fail2ban_verify_jails is running (if the list is given)
+#   - every file jail has at least one file (a glob that matches nothing = a blind jail)
+#   - journal jails have journal matches (sshd; recidive when fail2ban logs to the journal)
+- name: "Verify 1: read every running jail"
+  ansible.builtin.shell: |
+    set -o pipefail
+    for j in $(fail2ban-client status | sed -n 's/.*Jail list:[[:space:]]*//p' | tr -d ','); do
+      s=$(fail2ban-client status "$j")
+      files=$(printf '%s\n' "$s" | sed -n 's/.*File list:[[:space:]]*//p' | wc -w)
+      journal=$(printf '%s\n' "$s" | grep -c 'Journal matches' || true)
+      echo "$j files=$files journal=$journal"
+    done
+  args: {executable: /bin/bash}
+  register: _f2b_v1
+  changed_when: false
+  check_mode: false
+
+- name: "Verify 1: parse"
+  ansible.builtin.set_fact:
+    _f2b_running: "{{ _f2b_v1.stdout_lines | map('split', ' ') | map('first') | list }}"
+    _f2b_blind: >-
+      {{ _f2b_v1.stdout_lines | select('search', 'files=0 journal=0') | map('split', ' ')
+         | map('first') | list }}
+
+- name: "Verify 1: assert"
+  ansible.builtin.assert:
+    that:
+      - _f2b_running | length > 0
+      - fail2ban_verify_jails | difference(_f2b_running) | length == 0
+      - _f2b_blind | length == 0
+    fail_msg: >-
+      missing: {{ fail2ban_verify_jails | difference(_f2b_running) }};
+      blind (no file, no journal): {{ _f2b_blind }}; all: {{ _f2b_v1.stdout_lines }}
+    quiet: true
+
+- name: "Verify 1: jails"
+  ansible.builtin.debug:
+    msg: "{{ _f2b_v1.stdout_lines }}"

@@ -1,0 +1,23 @@
+---
+# Level 0: fail2ban runs, its config parses, it logs where the role says.
+- name: "Verify 0: config test, service, log target"
+  ansible.builtin.shell: |
+    set -o pipefail
+    echo "test=$(fail2ban-client -t >/dev/null 2>&1 && echo ok || echo fail)"
+    echo "active=$(systemctl is-active fail2ban)"
+    echo "enabled=$(systemctl is-enabled fail2ban)"
+    echo "logtarget=$(fail2ban-client get logtarget | tail -1 | sed 's/^[`|-]*\s*//')"
+  args: {executable: /bin/bash}
+  register: _f2b_v0
+  changed_when: false
+  check_mode: false
+
+- name: "Verify 0: assert"
+  ansible.builtin.assert:
+    that:
+      - "'test=ok' in _f2b_v0.stdout_lines"
+      - "'active=active' in _f2b_v0.stdout_lines"
+      - "'enabled=enabled' in _f2b_v0.stdout_lines"
+      - _f2b_v0.stdout is search('logtarget=' ~ fail2ban_config.logtarget)
+    fail_msg: "{{ _f2b_v0.stdout_lines }}"
+    quiet: true

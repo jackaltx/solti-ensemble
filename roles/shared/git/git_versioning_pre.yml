@@ -20,7 +20,7 @@
     state: directory
     owner: root
     group: root
-    mode: "0755"
+    mode: "0700" # root only: config copies can hold credentials (fleur 2026-12-23: 0755 exposed them)
   when: versioning.manage_repository | default(true) | bool
 
 # Check if Git repository exists
@@ -62,7 +62,7 @@
   shell:
     cmd: |
       git add -A
-      git commit -m "{{ versioning.component_name }} configuration before Ansible update on {{ ansible_date_time.iso8601 }}" || true
+      git commit -m "{{ versioning.component_name }} configuration before Ansible update on {{ ansible_facts['date_time']['iso8601'] }}" || true
     chdir: "{{ versioning.repository_path }}"
   changed_when: false
   ignore_errors: true # In case there are no changes to commit
