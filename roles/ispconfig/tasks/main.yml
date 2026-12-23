@@ -1,0 +1,10 @@
+---
+- name: Only Debian-family hosts
+  ansible.builtin.assert:
+    that: ansible_facts['os_family'] == 'Debian'
+    fail_msg: "ispconfig role supports Debian/Ubuntu only (got {{ ansible_facts['os_family'] }})"
+    quiet: true
+
+- name: Install ISPConfig
+  ansible.builtin.include_tasks: install.yml
+  when: ispconfig_state == 'present'

@@ -1,0 +1,86 @@
+---
+# Installs once. Sets ispconfig_install_ran (true when this run installed) and, then,
+# ispconfig_generated with the passwords the installer made.
+- name: Is ISPConfig installed?
+  ansible.builtin.stat:
+    path: /usr/local/ispconfig/server/lib/config.inc.php
+  register: _ispconfig_conf
+
+- name: Note whether this run installs
+  ansible.builtin.set_fact:
+    ispconfig_install_ran: "{{ not _ispconfig_conf.stat.exists }}"
+
+- name: Install
+  when: ispconfig_install_ran | bool
+  block:
+    - name: The host name must be a fully qualified domain name (the installer checks it)
+      ansible.builtin.command: hostname -f
+      register: _ispconfig_fqdn
+      changed_when: false
+      failed_when: _ispconfig_fqdn.stdout.split('.') | length < 3
+
+    - name: Installer prerequisites
+      ansible.builtin.apt:
+        name: [php-cli, php-mbstring, dialog]
+        state: present
+        update_cache: true
+
+    - name: Installer directory
+      ansible.builtin.file:
+        path: "{{ ispconfig_installer_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Download and unpack the installer
+      ansible.builtin.unarchive:
+        src: "{{ ispconfig_installer_url }}"
+        dest: "{{ ispconfig_installer_dir }}"
+        remote_src: true
+
+    # Output holds the generated passwords: hidden. Progress: tail the newest setup-*.log in
+    # ispconfig_log_dir on the host.
+    - name: Run the installer (20-40 minutes)
+      ansible.builtin.command:
+        argv: "{{ ['php', '-q', ispconfig_installer_dir ~ '/ispconfig.ai.php'] + ispconfig_installer_args }}"
+        chdir: "{{ ispconfig_installer_dir }}"
+      async: "{{ ispconfig_install_timeout }}"
+      poll: 30
+      register: _ispconfig_install
+      changed_when: true
+      no_log: "{{ ispconfig_no_log }}"
+
+    - name: Find the installer's log
+      ansible.builtin.find:
+        paths: "{{ ispconfig_log_dir }}"
+        patterns: "setup-*.log"
+      register: _ispconfig_logs
+
+    - name: Read the installer's log
+      ansible.builtin.slurp:
+        src: "{{ (_ispconfig_logs.files | sort(attribute='mtime') | last).path }}"
+      register: _ispconfig_log
+      no_log: true
+
+    - name: Take the generated passwords from the log
+      ansible.builtin.set_fact:
+        ispconfig_generated:
+          admin_password: "{{ _ispconfig_log.content | b64decode | regex_search('ISPConfig admin password is: (\\S+)', '\\1') | first }}"
+          mysql_root_password: "{{ _ispconfig_log.content | b64decode | regex_search('MySQL root password is: (\\S+)', '\\1') | first }}"
+      no_log: true
+
+    - name: Blank the passwords in the log (the caller keeps them)
+      ansible.builtin.replace:
+        path: "{{ (_ispconfig_logs.files | sort(attribute='mtime') | last).path }}"
+        regexp: '(password is: )\S+'
+        replace: '\1<removed>'
+      no_log: true
+
+
+# The installer leaves its own download behind (ISPConfig's source archive, no secrets).
+- name: Remove the installer and its download
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ ispconfig_installer_dir }}"
+    - /tmp/ispconfig.tar.gz

@@ -1,0 +1,50 @@
+---
+# Read-only checks (also under --check): version, services, the panel answers, the database answers.
+- name: Read the ISPConfig version
+  ansible.builtin.command: >-
+    grep -oP "define\('ISPC_APP_VERSION',\s*'\K[^']+" /usr/local/ispconfig/server/lib/config.inc.php
+  register: _ispconfig_version
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Gather service states
+  ansible.builtin.service_facts:
+
+- name: Panel login page
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ ispconfig_panel_port }}/login/"
+    validate_certs: false
+    status_code: 200
+  register: _ispconfig_panel
+  failed_when: false
+  check_mode: false
+
+- name: ISPConfig's database answers
+  ansible.builtin.command: mysql -N dbispconfig -e "SELECT COUNT(*) FROM server"
+  register: _ispconfig_db
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Set verify results
+  ansible.builtin.set_fact:
+    ispconfig_version: "{{ _ispconfig_version.stdout | default('') }}"
+    _ispconfig_fpm: "{{ ansible_facts.services | dict2items | selectattr('key', 'match', '^php[0-9.]+-fpm\\.service$')
+                        | selectattr('value.state', 'equalto', 'running') | map(attribute='key') | list }}"
+    _ispconfig_down: "{{ ispconfig_verify_services | reject('in', ansible_facts.services | dict2items
+                         | selectattr('value.state', 'equalto', 'running') | map(attribute='key')
+                         | map('regex_replace', '\\.service$', '') | list) | list }}"
+
+- name: "Check: ISPConfig version, services, panel, database"
+  ansible.builtin.assert:
+    that:
+      - ispconfig_version is match(ispconfig_verify_version_prefix | regex_escape)
+      - _ispconfig_down | length == 0
+      - _ispconfig_fpm | length > 0
+      - _ispconfig_panel.status | default(0) == 200
+      - _ispconfig_db.rc == 0 and _ispconfig_db.stdout | trim | int >= 1
+    fail_msg: >-
+      version={{ ispconfig_version }} down={{ _ispconfig_down }} fpm={{ _ispconfig_fpm }}
+      panel={{ _ispconfig_panel.status | default('n/a') }} db_rc={{ _ispconfig_db.rc }}
+    success_msg: "ISPConfig {{ ispconfig_version }}; services up; {{ _ispconfig_fpm | join(', ') }}; panel 200; database OK"

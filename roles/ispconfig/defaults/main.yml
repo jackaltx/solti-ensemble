@@ -1,0 +1,34 @@
+---
+# ispconfig — install ISPConfig 3 with its official auto-installer (Debian/Ubuntu), and verify it.
+# The installer installs the whole stack (web, mail, DNS, database, firewall) and ISPConfig on top.
+# It refuses to run when ISPConfig is already installed, so the role installs once and a rerun
+# only verifies. It always installs the newest release of the channel: the version can't be pinned.
+ispconfig_state: present
+
+ispconfig_installer_url: https://www.ispconfig.org/downloads/ispconfig-ai.tar.gz
+ispconfig_installer_dir: /tmp/ispconfig-ai
+ispconfig_install_timeout: 3600     # seconds; a full install takes 20-40 minutes
+
+# Installer options (ispconfig.ai.php --help). Defaults match a "perfect server" with Apache,
+# rspamd, BIND, acme.sh, ufw, jailkit, Roundcube and phpMyAdmin, without Mailman, FTP or quota.
+# SSH hardening and unattended upgrades are left to other roles (sshd_harden), so the installer's
+# --ssh-* and --unattended-upgrades options are not used here.
+ispconfig_installer_args:
+  - --lang=en
+  - --channel=stable
+  - --use-php=system
+  - --no-mailman
+  - --no-ftp
+  - --no-quota
+  - --i-know-what-i-am-doing
+
+# The installer writes the generated passwords into its log; the role reads them into
+# ispconfig_generated (admin_password, mysql_root_password) and blanks them in the log.
+ispconfig_log_dir: /root/ispconfig-install-log
+
+# verify.yml
+ispconfig_verify_services: [apache2, postfix, dovecot, rspamd, named, mariadb]
+ispconfig_verify_version_prefix: "3."   # the installer takes the newest release; narrow it per site
+ispconfig_panel_port: 8080
+
+ispconfig_no_log: "{{ mylab_nolog | default(true) }}"

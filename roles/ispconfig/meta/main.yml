@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: ispconfig
+  author: jackaltx
+  description: ISPConfig 3 installed with the official auto-installer; verify task
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Debian
+      versions: [bookworm, trixie]
+dependencies: []
