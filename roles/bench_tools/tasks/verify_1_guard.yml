@@ -1,0 +1,41 @@
+#SPDX-License-Identifier: MIT-0
+---
+# Level 1: the wrapper refuses targets outside bench_tools_allowed_targets, as the main target
+# and as an extra argument, and runs nothing. The probes are in 192.0.2.0/24 (TEST-NET-1,
+# documentation only, never routed), so even a broken guard scans nothing real.
+- name: "Verify 1: count runs before"
+  ansible.builtin.find:
+    paths: "{{ bench_tools_results_dir }}"
+    file_type: directory
+  register: bench_tools_v_before
+
+- name: "Verify 1: a target outside the list"
+  ansible.builtin.command: /usr/local/bin/bench-run nmap 192.0.2.1
+  register: bench_tools_v_refuse_target
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "Verify 1: an extra target in the arguments"
+  ansible.builtin.command: /usr/local/bin/bench-run nmap {{ bench_tools_guard_allowed_probe }} 192.0.2.2
+  register: bench_tools_v_refuse_arg
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "Verify 1: count runs after"
+  ansible.builtin.find:
+    paths: "{{ bench_tools_results_dir }}"
+    file_type: directory
+  register: bench_tools_v_after
+
+- name: "Verify 1: the guard refuses and runs nothing"
+  ansible.builtin.assert:
+    that:
+      - bench_tools_v_refuse_target.rc == 2
+      - bench_tools_v_refuse_target.stderr is search('192\.0\.2\.1.*outside')
+      - bench_tools_v_refuse_arg.rc == 2
+      - bench_tools_v_refuse_arg.stderr is search('192\.0\.2\.2.*outside')
+      - bench_tools_v_after.matched == bench_tools_v_before.matched
+    fail_msg: "{{ bench_tools_v_refuse_target.stderr }} / {{ bench_tools_v_refuse_arg.stderr }}"
+    quiet: true

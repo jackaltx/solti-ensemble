@@ -1,0 +1,9 @@
+{{ {
+  'results_dir': bench_tools_results_dir,
+  'templates_dir': bench_tools_templates_dir,
+  'nuclei_home': bench_tools_nuclei_home,
+  'allowed_targets': bench_tools_allowed_targets,
+  'keep_days': bench_tools_keep_days | int,
+  'timeout': bench_tools_timeout | int,
+  'images': bench_tools_images,
+} | to_nice_json(indent=2) }}

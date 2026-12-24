@@ -1,0 +1,13 @@
+#SPDX-License-Identifier: MIT-0
+---
+galaxy_info:
+  author: jackaltx
+  description: A shelf of test tools (nmap, testssl.sh, nuclei, swaks) run on demand on a Docker host, each run leaving JSON
+  license: MIT-0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions: [bookworm]
+  galaxy_tags: [security, testing, scanner, docker]
+
+dependencies: []

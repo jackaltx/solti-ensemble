@@ -1,0 +1,31 @@
+#SPDX-License-Identifier: MIT-0
+---
+# Level 0: every tool answers --version through the wrapper, at the pinned version; the images
+# are here by digest; the nuclei templates are here with a recorded version.
+- name: "Verify 0: each tool's version through bench-run"
+  ansible.builtin.command: /usr/local/bin/bench-run {{ item }} --version
+  loop: "{{ (bench_tools_images.keys() | list) + ['swaks'] }}"
+  register: bench_tools_v_versions
+  changed_when: false
+  check_mode: false
+
+- name: "Verify 0: images by digest"
+  ansible.builtin.command: docker image inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ item.value.image }}@{{ item.value.digest }}
+  loop: "{{ bench_tools_images | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: bench_tools_v_images
+  changed_when: false
+  check_mode: false
+
+- name: "Verify 0: the tool shelf is installed"
+  ansible.builtin.assert:
+    that:
+      - bench_tools_v_versions.results | map(attribute='rc') | select('ne', 0) | list | length == 0
+      - bench_tools_v_versions.results[0].stdout is search(bench_tools_images.nmap.version | regex_escape)
+      - bench_tools_v_versions.results[1].stdout is search(bench_tools_images.testssl.version | regex_escape)
+      - bench_tools_v_versions.results[2].stdout is search(bench_tools_images.nuclei.version | regex_escape)
+      - "bench_tools_v_versions.results[2].stdout is search('\"version\": \"v[0-9.]+\"')"
+      - bench_tools_v_versions.results[3].stdout is search('swaks version')
+    fail_msg: "{{ bench_tools_v_versions.results | map(attribute='stdout') | join(' | ') }}"
+    quiet: true

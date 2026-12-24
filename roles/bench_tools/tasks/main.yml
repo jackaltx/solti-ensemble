@@ -1,0 +1,20 @@
+#SPDX-License-Identifier: MIT-0
+---
+- name: Facts for the owner (login user)
+  ansible.builtin.setup:
+    gather_subset: [min]
+  when: ansible_facts['user_id'] is not defined
+
+- name: Check the state
+  ansible.builtin.assert:
+    that: bench_tools_state in ['present', 'absent']
+    fail_msg: "bench_tools_state must be present or absent, not {{ bench_tools_state }}"
+    quiet: true
+
+- name: Install the tool shelf
+  ansible.builtin.include_tasks: install.yml
+  when: bench_tools_state == 'present'
+
+- name: Remove the tool shelf
+  ansible.builtin.include_tasks: remove.yml
+  when: bench_tools_state == 'absent'

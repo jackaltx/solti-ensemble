@@ -1,0 +1,24 @@
+#SPDX-License-Identifier: MIT-0
+---
+- name: Wrapper and config
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: [/usr/local/bin/bench-run, /etc/bench-run.json]
+  become: true
+
+- name: Images
+  ansible.builtin.command: docker image rm {{ item.value.image }}@{{ item.value.digest }}
+  loop: "{{ bench_tools_images | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: bench_tools_rmi
+  changed_when: bench_tools_rmi.rc == 0
+  failed_when: bench_tools_rmi.rc != 0 and 'No such image' not in bench_tools_rmi.stderr
+
+- name: Results and templates (only with bench_tools_remove_data)
+  ansible.builtin.file:
+    path: "{{ bench_tools_root }}"
+    state: absent
+  become: true
+  when: bench_tools_remove_data | bool

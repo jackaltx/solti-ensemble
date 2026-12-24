@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""bench-run: run a tool from the bench's shelf against an allowed target.
+
+  bench-run <tool> <target> [tool args...]   run; prints the run folder as the last line
+  bench-run <tool> --version                 the tool's version
+  bench-run nuclei --update                  update the nuclei templates (only then)
+  bench-run --list                           tools and images
+
+Each run writes <results>/<run-id>/<tool output> and meta.json (tool, image, target, args,
+times, the tool's exit code). Exit: 0 the run finished (the tool's own exit code is in
+meta.json: testssl exits non-zero when it has findings), 2 refused or usage, 3 timed out or
+no output. Config: /etc/bench-run.json (written by solti-ensemble's bench_tools role).
+"""
+import datetime
+import hashlib
+import ipaddress
+import json
+import os
+import pathlib
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+
+CONFIG = os.environ.get("BENCH_RUN_CONFIG", "/etc/bench-run.json")
+
+
+def die(msg, code=2):
+    print(f"bench-run: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def host_of(target):
+    """The host part of a target: an address, name, host:port, [v6]:port or URL."""
+    if "://" in target:
+        return urllib.parse.urlsplit(target).hostname or ""
+    if target.startswith("["):
+        return target[1:].split("]")[0]
+    if target.count(":") == 1:
+        return target.split(":")[0]
+    return target
+
+
+def refused(spec, nets):
+    """Addresses of spec outside the allowed networks ([] = allowed)."""
+    try:
+        net = ipaddress.ip_network(spec, strict=False)
+        return [] if any(net.version == n.version and net.subnet_of(n) for n in nets) else [str(net)]
+    except ValueError:
+        pass
+    try:
+        addrs = {ipaddress.ip_address(a[4][0]) for a in socket.getaddrinfo(spec, None)}
+    except (socket.gaierror, UnicodeError):
+        die(f"can't resolve {spec!r}")
+    return sorted(str(a) for a in addrs if not any(a in n for n in nets))
+
+
+def arg_targets(args):
+    """Tool arguments that look like extra targets (addresses, networks, URLs)."""
+    found = []
+    for a in args:
+        if a.startswith("-"):
+            continue
+        if "://" in a:
+            found.append(host_of(a))
+            continue
+        try:
+            ipaddress.ip_network(host_of(a), strict=False)
+            found.append(host_of(a))
+        except ValueError:
+            pass
+    return found
+
+
+def nmap_json(xml_path):
+    root = ET.parse(xml_path).getroot()
+    hosts = []
+    for h in root.findall("host"):
+        addr = h.find("address")
+        status = h.find("status")
+        ports = []
+        for p in h.findall("ports/port"):
+            state = p.find("state")
+            svc = p.find("service")
+            ports.append({
+                "port": int(p.get("portid")),
+                "protocol": p.get("protocol"),
+                "state": state.get("state") if state is not None else None,
+                "service": svc.get("name") if svc is not None else None,
+            })
+        hosts.append({
+            "address": addr.get("addr") if addr is not None else None,
+            "status": status.get("state") if status is not None else None,
+            "ports": ports,
+        })
+    return {"args": root.get("args"), "version": root.get("version"), "hosts": hosts}
+
+
+def purge(results, keep_days):
+    cutoff = time.time() - keep_days * 86400
+    for d in results.iterdir():
+        if d.is_dir() and (d / "meta.json").exists() and d.stat().st_mtime < cutoff:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def templates_info(cfg):
+    tdir = pathlib.Path(cfg["templates_dir"])
+    vfile = tdir / ".bench-version"
+    cfile = tdir / ".checksum"
+    return {
+        "version": vfile.read_text().strip() if vfile.exists() else None,
+        "checksum_sha256": hashlib.sha256(cfile.read_bytes()).hexdigest() if cfile.exists() else None,
+    }
+
+
+def docker_cmd(cfg, tool, name, run_dir, extra_mounts=()):
+    img = cfg["images"][tool]
+    # nuclei keeps its config (where the templates are) in a persistent home, so it never
+    # decides on its own to fetch templates; the others get a throwaway one.
+    home = "/nuclei-home" if tool == "nuclei" and extra_mounts else "/tmp"
+    cmd = ["docker", "run", "--rm", "--name", name, "--user", f"{os.getuid()}:{os.getgid()}",
+           "-e", f"HOME={home}"]
+    if run_dir:
+        cmd += ["-v", f"{run_dir}:/out"]
+    for m in extra_mounts:
+        cmd += ["-v", m]
+    return cmd + [f"{img['image']}@{img['digest']}"]
+
+
+def nuclei_mounts(cfg, rw=False):
+    return [f"{cfg['templates_dir']}:/templates{'' if rw else ':ro'}",
+            f"{cfg['nuclei_home']}:/nuclei-home"]
+
+
+# One entry per tool. args(target, user_args) -> the tool's arguments; out = the file the run
+# must leave. Adding a tool: an image in the role's defaults, an entry here.
+TOOLS = {
+    "nmap": {
+        "out": "nmap.xml",
+        "default": ["-Pn", "--top-ports", "100"],
+        "args": lambda t, a: a + ["-oX", "/out/nmap.xml", t],
+        "version": ["--version"],
+    },
+    "testssl": {
+        "out": "testssl.json",
+        "default": [],
+        "args": lambda t, a: ["--quiet", "--color", "0", "--warnings", "off",
+                              "--jsonfile", "/out/testssl.json"] + a + [t],
+        "version": ["--version"],
+    },
+    "nuclei": {
+        "out": "nuclei.jsonl",
+        "default": [],
+        "args": lambda t, a: ["-duc", "-nc", "-silent", "-u", t, "-jsonl", "-o", "/out/nuclei.jsonl"]
+        + ([] if "-t" in a or "-templates" in a else ["-t", "/templates"]) + a,
+        "version": ["-version"],
+    },
+    "swaks": {
+        "host": True,
+        "out": "swaks.txt",
+        "default": [],
+        "args": lambda t, a: ["swaks", "--server", t] + a,
+        "version": ["swaks", "--version"],
+    },
+}
+
+
+def run(cmd, timeout, name=None, log=None):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        out = p.stdout.decode(errors="replace")
+        if log:
+            log.write_text(out)
+        return p.returncode, out, False
+    except subprocess.TimeoutExpired as e:
+        if name:
+            subprocess.run(["docker", "kill", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if log:
+            log.write_text((e.stdout or b"").decode(errors="replace"))
+        return None, "", True
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv else 2
+    with open(CONFIG) as f:
+        cfg = json.load(f)
+    if argv[0] == "--list":
+        for t in TOOLS:
+            img = cfg["images"].get(t)
+            print(f"{t:8} {img['image'] + ':' + img['tag'] + '@' + img['digest'] if img else '(host package)'}")
+        return 0
+
+    tool, rest = argv[0], argv[1:]
+    if tool not in TOOLS:
+        die(f"unknown tool {tool!r}; known: {', '.join(TOOLS)}")
+    spec = TOOLS[tool]
+    stamp = datetime.datetime.now(datetime.timezone.utc)
+    name = f"bench-{tool}-{stamp.strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}"
+
+    if rest[:1] == ["--version"]:
+        cmd = spec["version"] if spec.get("host") else docker_cmd(cfg, tool, name, None) + spec["version"]
+        rc, out, _ = run(cmd, 120, name)
+        print(out.strip())
+        if tool == "nuclei":
+            print(f"templates: {json.dumps(templates_info(cfg))}")
+        return rc
+
+    if tool == "nuclei" and rest[:1] == ["--update"]:
+        cmd = docker_cmd(cfg, tool, name, None, nuclei_mounts(cfg, rw=True)) + ["-ut", "-ud", "/templates"]
+        rc, out, timed_out = run(cmd, 900, name)
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", out)
+        m = re.search(r"nuclei-templates \((v[0-9.]+)\)", clean)
+        if m:
+            (pathlib.Path(cfg["templates_dir"]) / ".bench-version").write_text(m.group(1) + "\n")
+        print(clean.strip().splitlines()[-1] if clean.strip() else "")
+        print(f"templates: {json.dumps(templates_info(cfg))}")
+        return 3 if timed_out else rc
+
+    if not rest:
+        die(f"usage: bench-run {tool} <target> [args]")
+    target, user_args = rest[0], rest[1:]
+
+    nets = [ipaddress.ip_network(n, strict=False) for n in cfg["allowed_targets"]]
+    for t in [host_of(target)] + arg_targets(user_args):
+        bad = refused(t, nets)
+        if bad:
+            die(f"target {t!r} ({', '.join(bad)}) is outside the allowed targets "
+                f"{cfg['allowed_targets']}; nothing was run")
+
+    results = pathlib.Path(cfg["results_dir"])
+    purge(results, cfg["keep_days"])
+    run_id = f"{stamp.strftime('%Y%m%dT%H%M%SZ')}-{tool}"
+    run_dir, n = results / run_id, 1
+    while run_dir.exists():
+        n += 1
+        run_dir = results / f"{run_id}-{n}"
+    run_dir.mkdir(mode=0o750)
+
+    args = spec["args"](target, user_args or spec["default"])
+    log = run_dir / f"{tool}.log"
+    if spec.get("host"):
+        cmd = args
+        log = run_dir / spec["out"]
+    else:
+        mounts = nuclei_mounts(cfg) if tool == "nuclei" else ()
+        cmd = docker_cmd(cfg, tool, name, run_dir, mounts) + args
+        if tool == "nuclei":
+            (run_dir / spec["out"]).touch()   # no findings = an empty file, not a missing one
+    rc, _, timed_out = run(cmd, cfg["timeout"], None if spec.get("host") else name, log)
+
+    out = run_dir / spec["out"]
+    if tool == "nmap" and out.exists():
+        (run_dir / "nmap.json").write_text(json.dumps(nmap_json(out), indent=1))
+    if tool == "swaks":
+        (run_dir / "swaks.json").write_text(json.dumps({"rc": rc, "transcript": out.read_text().splitlines()}, indent=1))
+
+    meta = {
+        "run_id": run_dir.name,
+        "bench": socket.getfqdn(),
+        "tool": tool,
+        "image": (f"{cfg['images'][tool]['image']}:{cfg['images'][tool]['tag']}@{cfg['images'][tool]['digest']}"
+                  if tool in cfg["images"] else "host package"),
+        "target": target,
+        "args": args,
+        "started": stamp.isoformat(timespec="seconds"),
+        "finished": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "rc": rc,
+        "timed_out": timed_out,
+    }
+    if tool == "nuclei":
+        meta["templates"] = templates_info(cfg)
+    meta["files"] = sorted(p.name for p in run_dir.iterdir()) + ["meta.json"]
+    (run_dir / "meta.json").write_text(json.dumps(meta, indent=1))
+
+    print(f"{tool} rc={rc}{' TIMED OUT' if timed_out else ''}")
+    print(run_dir)
+    return 3 if timed_out or not out.exists() else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,84 @@
+#SPDX-License-Identifier: MIT-0
+---
+- name: Docker answers for the owner
+  ansible.builtin.command: docker version --format '{{ '{{' }}.Server.Version{{ '}}' }}'
+  register: bench_tools_docker
+  changed_when: false
+  check_mode: false
+
+- name: Distribution tools
+  ansible.builtin.apt:
+    name: "{{ bench_tools_packages }}"
+    state: present
+    cache_valid_time: 3600
+  become: true
+
+- name: Bench root
+  ansible.builtin.file:
+    path: "{{ bench_tools_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Results, templates and nuclei home (owned by the owner)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ bench_tools_owner }}"
+    group: "{{ bench_tools_owner }}"
+    mode: "0750"
+  loop:
+    - "{{ bench_tools_results_dir }}"
+    - "{{ bench_tools_templates_dir }}"
+    - "{{ bench_tools_nuclei_home }}"
+  become: true
+
+- name: Which images are already here (by digest)
+  ansible.builtin.command: docker image inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ item.value.image }}@{{ item.value.digest }}
+  loop: "{{ bench_tools_images | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: bench_tools_have
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Pull missing images by digest
+  ansible.builtin.command: docker pull -q {{ item.item.value.image }}@{{ item.item.value.digest }}
+  loop: "{{ bench_tools_have.results | selectattr('rc', 'ne', 0) | list }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  changed_when: true
+
+- name: Wrapper
+  ansible.builtin.copy:
+    src: bench-run
+    dest: /usr/local/bin/bench-run
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Wrapper config
+  ansible.builtin.template:
+    src: bench-run.json.j2
+    dest: /etc/bench-run.json
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+
+- name: Are the nuclei templates here
+  ansible.builtin.stat:
+    path: "{{ bench_tools_templates_dir }}/.checksum"
+  register: bench_tools_templates
+
+# Only the first time: later updates are deliberate (bench-run nuclei --update), so the same
+# test gives the same result until someone chooses newer templates.
+- name: Fetch the nuclei templates (first install only)
+  ansible.builtin.command: /usr/local/bin/bench-run nuclei --update
+  register: bench_tools_update
+  changed_when: true
+  when: not bench_tools_templates.stat.exists and not ansible_check_mode

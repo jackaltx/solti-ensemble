@@ -1,0 +1,55 @@
+#SPDX-License-Identifier: MIT-0
+---
+# bench_tools: a shelf of test tools on a Docker host, run on demand through one wrapper
+# (`bench-run <tool> <target> [args]`). Each run leaves its output and a meta.json under
+# bench_tools_results_dir/<run-id>/ and nothing running afterwards.
+
+bench_tools_state: present          # present | absent
+bench_tools_no_log: "{{ mylab_nolog | default(true) }}"   # standard; nothing secret here today
+
+# Who runs the tools (owns the results). Must be in the docker group. Default: the login user.
+bench_tools_owner: "{{ ansible_facts['user_id'] }}"
+
+bench_tools_root: /srv/bench
+bench_tools_results_dir: "{{ bench_tools_root }}/results"
+bench_tools_templates_dir: "{{ bench_tools_root }}/nuclei-templates"
+bench_tools_nuclei_home: "{{ bench_tools_root }}/nuclei-home"
+
+# Targets the wrapper accepts: networks (CIDR) or single addresses. Names are resolved and every
+# address must be inside. Arguments that look like addresses, networks or URLs are checked too.
+# This catches mistakes; it is not a sandbox.
+bench_tools_allowed_targets:
+  - 192.168.55.0/24
+
+bench_tools_keep_days: 30           # results older than this are deleted on the next run
+bench_tools_timeout: 1800           # seconds; the container is killed after this
+
+# Images pinned by digest (a rebuild pulls exactly these). `version` is what --version must show.
+# To move a tool: change tag + digest together, rerun, rerun the recipe tests.
+bench_tools_images:
+  nmap:
+    image: docker.io/instrumentisto/nmap
+    tag: "7.98"
+    digest: sha256:96f6ed194519b62421a1a1c57809e65a7f94d2aa1c8c25676f247e5e148c0827
+    version: "Nmap version 7.98"
+  testssl:
+    image: docker.io/drwetter/testssl.sh
+    tag: "3.2"
+    digest: sha256:4d416222ad11e88e16c715e99ebb159a8f535e2f052dd722099e0a3955202e82
+    version: "3.2."
+  nuclei:
+    image: docker.io/projectdiscovery/nuclei
+    tag: v3.11.1
+    digest: sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb
+    version: "v3.11.1"
+
+# Tools from the distribution (no maintained image). Version recorded by apt, not pinned.
+bench_tools_packages:
+  - swaks
+
+# Verify level 1 needs one allowed target to pair with a refused one (it is never scanned:
+# the refusal comes first). Default: this host.
+bench_tools_guard_allowed_probe: "{{ ansible_host }}"
+
+# absent: also delete results and templates
+bench_tools_remove_data: false
