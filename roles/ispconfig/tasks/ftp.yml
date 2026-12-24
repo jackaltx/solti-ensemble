@@ -1,0 +1,60 @@
+---
+# pure-ftpd settings for an ISPConfig server, and the idle inetd its package brings along.
+# Callable on its own (tasks_from: ftp), e.g. after an ISPConfig update. Out-of-box values stay
+# unless an instance asks (defaults = what the installer sets); hardening is per instance:
+#   ispconfig_ftp_tls             0 off, 1 optional (installer), 2 logins only over TLS,
+#                                 3 logins and data over TLS (pure-ftpd's README: "extreme")
+#   ispconfig_ftp_passive_ports   "<first> <last>": a fixed passive range a firewall can allow;
+#                                 "" = pure-ftpd picks any port (installer)
+#   ispconfig_ftp_disable_inetd   the pure-ftpd-mysql package pulls in openbsd-inetd, enabled and
+#                                 running with nothing to serve (pure-ftpd runs standalone)
+# The certificate is /etc/ssl/private/pure-ftpd.pem -> ispserver.pem (certificates.yml writes it).
+
+- name: Check the FTP settings
+  ansible.builtin.assert:
+    that:
+      - ispconfig_ftp_tls | string in ['0', '1', '2', '3']
+      - ispconfig_ftp_passive_ports | length == 0 or ispconfig_ftp_passive_ports is match('^\d+ \d+$')
+    fail_msg: "ispconfig_ftp_tls must be 0-3; ispconfig_ftp_passive_ports '<first> <last>' or ''"
+    quiet: true
+
+- name: pure-ftpd TLS level
+  ansible.builtin.copy:
+    dest: /etc/pure-ftpd/conf/TLS
+    content: "{{ ispconfig_ftp_tls }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  register: ispconfig_ftp_tls_file
+
+- name: pure-ftpd passive port range
+  ansible.builtin.copy:
+    dest: /etc/pure-ftpd/conf/PassivePortRange
+    content: "{{ ispconfig_ftp_passive_ports }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  register: ispconfig_ftp_passive_file
+  when: ispconfig_ftp_passive_ports | length > 0
+
+- name: pure-ftpd passive port range unset (pure-ftpd picks)
+  ansible.builtin.file:
+    path: /etc/pure-ftpd/conf/PassivePortRange
+    state: absent
+  register: ispconfig_ftp_passive_removed
+  when: ispconfig_ftp_passive_ports | length == 0
+
+- name: Restart pure-ftpd when its settings changed
+  ansible.builtin.systemd_service:
+    name: pure-ftpd-mysql
+    state: restarted
+  when: >-
+    (ispconfig_ftp_tls_file is changed or ispconfig_ftp_passive_file is changed
+     or ispconfig_ftp_passive_removed is changed) and not ansible_check_mode
+
+- name: inetd off (pure-ftpd runs standalone; nothing for inetd to serve)
+  ansible.builtin.systemd_service:
+    name: inetd
+    state: stopped
+    enabled: false
+  when: ispconfig_ftp_disable_inetd | bool

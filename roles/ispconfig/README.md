@@ -56,4 +56,18 @@ Installs the server and mail certificates where a hand-tuned ISPConfig server ke
 
 The facts `ispconfig_certs.server` / `.mail` (fingerprint, names, enddate) are set for checks.
 
+## FTP (`tasks_from: ftp`)
+
+pure-ftpd as the installer sets it, unless an instance asks for more. Rerun it after an ISPConfig
+update.
+
+| Variable | Default (installer) | Hardened |
+|---|---|---|
+| `ispconfig_ftp_tls` | `1`: TLS optional, cleartext logins accepted | `2` logins only over TLS; `3` logins and data over TLS (pure-ftpd's README calls it "extreme") |
+| `ispconfig_ftp_passive_ports` | `""`: any port | e.g. `"40110 40210"`, a range a firewall can allow |
+| `ispconfig_ftp_disable_inetd` | `false` | `true`: stop and disable the `openbsd-inetd` the FTP package pulls in (pure-ftpd runs standalone) |
+
+pure-ftpd restarts only when a setting changed. Its certificate is `ispserver.pem` (see
+Certificates). Chroot (`ChrootEveryone yes`) and no anonymous logins are the installer's.
+
 Used by solti-builder's `ispconfig-server` recipe (steps 03 and 04).

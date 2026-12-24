@@ -52,4 +52,9 @@ ispconfig_default_tls_site: false
 ispconfig_default_tls_site_file: 000-solti-default-ssl.conf
 ispconfig_default_tls_site_name: default.invalid   # never a real site's name (.invalid is reserved)
 
+# ftp.yml — pure-ftpd settings (defaults = what the installer sets; harden per instance)
+ispconfig_ftp_tls: 1                  # 0 off, 1 optional, 2 logins over TLS only, 3 logins + data over TLS
+ispconfig_ftp_passive_ports: ""       # e.g. "40110 40210" so a firewall can allow passive data
+ispconfig_ftp_disable_inetd: false    # the FTP package's idle openbsd-inetd
+
 ispconfig_no_log: "{{ mylab_nolog | default(true) }}"
