@@ -2,7 +2,10 @@
 # The default TLS site: 443 speaks TLS before any site has its own certificate. Same content and
 # logs as the default site (000-default.conf), so fail2ban's default-site watch covers it too.
 <VirtualHost *:443>
-	ServerName {{ ispconfig_cert_names[0] }}
+	# Never a real site's name: a site that gets its own TLS vhost for the same name would
+	# otherwise be hidden (this file sorts first). As the first *:443 vhost it still answers the
+	# bare address and unknown names.
+	ServerName {{ ispconfig_default_tls_site_name }}
 	ServerAdmin webmaster@localhost
 	DocumentRoot /var/www/html
 	ErrorLog ${APACHE_LOG_DIR}/error.log

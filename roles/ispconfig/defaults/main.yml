@@ -10,7 +10,9 @@ ispconfig_installer_dir: /tmp/ispconfig-ai
 ispconfig_install_timeout: 3600     # seconds; a full install takes 20-40 minutes
 
 # Installer options (ispconfig.ai.php --help). Defaults match a "perfect server" with Apache,
-# rspamd, BIND, acme.sh, ufw, jailkit, Roundcube and phpMyAdmin, without Mailman, FTP or quota.
+# rspamd, BIND, acme.sh, ufw, jailkit, pure-ftpd, Roundcube and phpMyAdmin, without Mailman or
+# quota. FTP is left as the installer installs it (2026-12-24: leaving it out is a service
+# outage; securing it is the caller's job).
 # SSH hardening and unattended upgrades are left to other roles (sshd_harden), so the installer's
 # --ssh-* and --unattended-upgrades options are not used here.
 ispconfig_installer_args:
@@ -18,7 +20,6 @@ ispconfig_installer_args:
   - --channel=stable
   - --use-php=system
   - --no-mailman
-  - --no-ftp
   - --no-quota
   - --i-know-what-i-am-doing
 
@@ -27,7 +28,7 @@ ispconfig_installer_args:
 ispconfig_log_dir: /root/ispconfig-install-log
 
 # verify.yml
-ispconfig_verify_services: [apache2, postfix, dovecot, rspamd, named, mariadb]
+ispconfig_verify_services: [apache2, postfix, dovecot, rspamd, named, mariadb, pure-ftpd-mysql]
 ispconfig_verify_version_prefix: "3."   # the installer takes the newest release; narrow it per site
 ispconfig_panel_port: 8080
 
@@ -49,5 +50,6 @@ ispconfig_mail_key_file: /etc/postfix/smtpd.key
 # Off by default: the installed state stays unless an instance asks.
 ispconfig_default_tls_site: false
 ispconfig_default_tls_site_file: 000-solti-default-ssl.conf
+ispconfig_default_tls_site_name: default.invalid   # never a real site's name (.invalid is reserved)
 
 ispconfig_no_log: "{{ mylab_nolog | default(true) }}"

@@ -12,7 +12,7 @@ Installs ISPConfig 3 with its official auto-installer (`ispconfig.ai.php`, from
   `mysql_root_password`), only on the run that installs, and blanks them in the log. Keeping them
   (a secrets file, Vault) is the caller's job.
 - **Options** are `ispconfig_installer_args` (see `defaults/main.yml`); the installer's `--help`
-  lists them all. SSH hardening and unattended upgrades belong to other roles.
+  lists them all. FTP (pure-ftpd) is installed, as the installer does by default. SSH hardening and unattended upgrades belong to other roles.
 
 ```yaml
 - ansible.builtin.include_role:
@@ -38,8 +38,9 @@ Installs the server and mail certificates where a hand-tuned ISPConfig server ke
 - **After an ISPConfig update** run it again: the update puts back the links
   `smtpd.cert -> ispserver.crt`, and this replaces them (tested by putting the links back).
 - **443:** `ispconfig_default_tls_site: true` adds `000-solti-default-ssl.conf`, a `*:443` twin of
-  the default site with the server certificate. A fresh install has no TLS site on 443 and answers
-  plain HTTP there. Off by default; turning it off removes the file.
+  the default site with the server certificate, named `default.invalid` so it never hides a real
+  site's own TLS vhost. A fresh install has no TLS site on 443 and answers plain HTTP there. Off
+  by default; turning it off removes the file.
 
 ```yaml
 - ansible.builtin.include_role:
