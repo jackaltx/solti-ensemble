@@ -1,0 +1,14 @@
+# Managed by Ansible (solti-ensemble ispconfig, certificates.yml).
+# The default TLS site: 443 speaks TLS before any site has its own certificate. Same content and
+# logs as the default site (000-default.conf), so fail2ban's default-site watch covers it too.
+<VirtualHost *:443>
+	ServerName {{ ispconfig_cert_names[0] }}
+	ServerAdmin webmaster@localhost
+	DocumentRoot /var/www/html
+	ErrorLog ${APACHE_LOG_DIR}/error.log
+	CustomLog ${APACHE_LOG_DIR}/access.log combined
+
+	SSLEngine on
+	SSLCertificateFile {{ ispconfig_ssl_dir }}/ispserver.crt
+	SSLCertificateKeyFile {{ ispconfig_ssl_dir }}/ispserver.key
+</VirtualHost>

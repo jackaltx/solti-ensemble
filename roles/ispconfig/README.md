@@ -22,4 +22,37 @@ Installs ISPConfig 3 with its official auto-installer (`ispconfig.ai.php`, from
     tasks_from: verify
 ```
 
-Used by solti-builder's `ispconfig-server` recipe (step 03).
+## Certificates (`tasks_from: certificates`)
+
+Installs the server and mail certificates where a hand-tuned ISPConfig server keeps them
+(fleur's acme.sh layout), and reloads only what changed:
+
+| Certificate | Files | Served by |
+|---|---|---|
+| server | `ispserver.crt` (full chain, 0644), `ispserver.key` (0600), `ispserver.pem` (key + chain, 0600) | panel 8080, apps 8081, the default TLS site, pure-ftpd (`.pem`) |
+| mail | `/etc/postfix/smtpd.cert` (0644), `smtpd.key` (0600), **files**, not the installer's links | Postfix, dovecot (`ssl_cert = </etc/postfix/smtpd.cert`) |
+
+- Owner `root:root`: Postfix and dovecot read keys as root.
+- **Before writing** it refuses a certificate whose key doesn't match, that doesn't cover
+  `ispconfig_cert_names`, or that expires within `ispconfig_cert_min_days` (21).
+- **After an ISPConfig update** run it again: the update puts back the links
+  `smtpd.cert -> ispserver.crt`, and this replaces them (tested by putting the links back).
+- **443:** `ispconfig_default_tls_site: true` adds `000-solti-default-ssl.conf`, a `*:443` twin of
+  the default site with the server certificate. A fresh install has no TLS site on 443 and answers
+  plain HTTP there. Off by default; turning it off removes the file.
+
+```yaml
+- ansible.builtin.include_role:
+    name: jackaltx.solti_ensemble.ispconfig
+    tasks_from: certificates
+  vars:
+    ispconfig_cert_fullchain: "{{ server_fullchain_pem }}"     # server certificate first
+    ispconfig_cert_key: "{{ server_key_pem }}"
+    ispconfig_cert_names: [server.example.org]
+    # ispconfig_mail_cert_fullchain / _key: default to the server certificate
+    ispconfig_default_tls_site: true
+```
+
+The facts `ispconfig_certs.server` / `.mail` (fingerprint, names, enddate) are set for checks.
+
+Used by solti-builder's `ispconfig-server` recipe (steps 03 and 04).

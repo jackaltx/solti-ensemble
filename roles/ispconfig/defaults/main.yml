@@ -31,4 +31,23 @@ ispconfig_verify_services: [apache2, postfix, dovecot, rspamd, named, mariadb]
 ispconfig_verify_version_prefix: "3."   # the installer takes the newest release; narrow it per site
 ispconfig_panel_port: 8080
 
+# certificates.yml — install the server certificate (panel 8080/8081, FTP's ispserver.pem) and
+# the mail certificate (Postfix + dovecot) where fleur's acme.sh puts them, and reload only what
+# changed. Run it again after an ISPConfig update: the update puts back the links smtpd.cert ->
+# ispserver.crt (what fleur's /root/bin/fix-smtp-cert.sh repairs by hand).
+ispconfig_cert_fullchain: ""        # PEM: the server certificate first, then the intermediates
+ispconfig_cert_key: ""              # PEM private key
+ispconfig_mail_cert_fullchain: "{{ ispconfig_cert_fullchain }}"   # fleur: its own multi-name cert
+ispconfig_mail_cert_key: "{{ ispconfig_cert_key }}"
+ispconfig_cert_names: []            # names each certificate must cover (e.g. the FQDN); required
+ispconfig_cert_min_days: 21         # refuse a certificate that expires sooner
+ispconfig_ssl_dir: /usr/local/ispconfig/interface/ssl
+ispconfig_mail_cert_file: /etc/postfix/smtpd.cert   # dovecot reads it too (ssl_cert = <...)
+ispconfig_mail_key_file: /etc/postfix/smtpd.key
+# A default TLS site on *:443 with the server certificate, so 443 speaks TLS before any site has
+# its own (a fresh install answers plain HTTP there). Same content and logs as the default site.
+# Off by default: the installed state stays unless an instance asks.
+ispconfig_default_tls_site: false
+ispconfig_default_tls_site_file: 000-solti-default-ssl.conf
+
 ispconfig_no_log: "{{ mylab_nolog | default(true) }}"

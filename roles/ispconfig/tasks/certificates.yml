@@ -1,0 +1,172 @@
+---
+# Install the server and mail certificates where fleur's acme.sh puts them, and reload only what
+# changed. Callable on its own (tasks_from: certificates), e.g. after an ISPConfig update, which
+# puts back the links smtpd.cert -> ispserver.crt.
+#   server cert  ispserver.crt (full chain, 0644), ispserver.key (0600), ispserver.pem (key +
+#                chain, 0600: pure-ftpd) -> panel 8080, apps 8081, the default TLS site
+#   mail cert    /etc/postfix/smtpd.cert (0644), smtpd.key (0600) as files, not links -> Postfix
+#                and dovecot. root:root: Postfix and dovecot read keys as root (fleur:
+#                postfix:postfix, which also lets the postfix user read the key)
+# Refuses a certificate whose key doesn't match, that doesn't cover ispconfig_cert_names, or that
+# expires within ispconfig_cert_min_days.
+
+- name: Certificates are given
+  ansible.builtin.assert:
+    that:
+      - ispconfig_cert_fullchain is search('BEGIN CERTIFICATE')
+      - ispconfig_cert_key is search('PRIVATE KEY')
+      - ispconfig_mail_cert_fullchain is search('BEGIN CERTIFICATE')
+      - ispconfig_mail_cert_key is search('PRIVATE KEY')
+      - ispconfig_cert_names | length > 0
+    fail_msg: "set ispconfig_cert_fullchain, ispconfig_cert_key and ispconfig_cert_names (mail: defaults to the same)"
+    quiet: true
+
+- name: Read each certificate (first in its chain) and its key
+  ansible.builtin.shell: |
+    set -o pipefail
+    cert=$(mktemp); trap 'rm -f "$cert"' EXIT
+    printf '%s\n' "$CHAIN" | awk '/BEGIN CERTIFICATE/{n++} n==1' > "$cert"
+    echo "cert_pub=$(openssl x509 -in "$cert" -noout -pubkey | openssl sha256 -r | cut -d' ' -f1)"
+    echo "key_pub=$(printf '%s\n' "$KEY" | openssl pkey -pubout | openssl sha256 -r | cut -d' ' -f1)"
+    echo "names=$( { openssl x509 -in "$cert" -noout -ext subjectAltName 2>/dev/null || true; } | grep -o 'DNS:[^,]*' | cut -d: -f2 | tr '\n' ' ' || true)"
+    echo "enddate=$(openssl x509 -in "$cert" -noout -enddate | cut -d= -f2)"
+    if openssl x509 -in "$cert" -noout -checkend $(( {{ ispconfig_cert_min_days | int }} * 86400 )) >/dev/null; then echo valid=yes; else echo valid=no; fi
+    echo "fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)"
+  args: {executable: /bin/bash}
+  environment:
+    CHAIN: "{{ item.chain }}"
+    KEY: "{{ item.key }}"
+  loop:
+    - {name: server, chain: "{{ ispconfig_cert_fullchain }}", key: "{{ ispconfig_cert_key }}"}
+    - {name: mail, chain: "{{ ispconfig_mail_cert_fullchain }}", key: "{{ ispconfig_mail_cert_key }}"}
+  loop_control:
+    label: "{{ item.name }}"
+  register: ispconfig_cert_info
+  changed_when: false
+  check_mode: false
+  no_log: "{{ ispconfig_no_log }}"
+
+- name: Certificate facts
+  ansible.builtin.set_fact:
+    ispconfig_certs: >-
+      {{ ispconfig_certs | default({}) | combine({item.item.name: dict(item.stdout_lines
+         | map('split', '=', 1) | map('list'))}) }}
+  loop: "{{ ispconfig_cert_info.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Each key matches, covers the names, isn't about to expire
+  ansible.builtin.assert:
+    that:
+      - item.value.cert_pub == item.value.key_pub
+      - ispconfig_cert_names | difference(item.value.names.split()) | length == 0
+      - item.value.valid == 'yes'
+    fail_msg: >-
+      {{ item.key }}: key matches={{ item.value.cert_pub == item.value.key_pub }},
+      names={{ item.value.names }} (need {{ ispconfig_cert_names }}),
+      expires {{ item.value.enddate }} (need {{ ispconfig_cert_min_days }} days)
+    quiet: true
+  loop: "{{ ispconfig_certs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+# ── server certificate ─────────────────────────────────────────────────────
+- name: Server certificate files
+  ansible.builtin.copy:
+    dest: "{{ ispconfig_ssl_dir }}/{{ item.file }}"
+    content: "{{ item.content | trim }}\n"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {file: ispserver.crt, mode: "0644", content: "{{ ispconfig_cert_fullchain }}"}
+    - {file: ispserver.key, mode: "0600", content: "{{ ispconfig_cert_key }}"}
+    - {file: ispserver.pem, mode: "0600", content: "{{ (ispconfig_cert_key | trim) ~ '\n' ~ ispconfig_cert_fullchain }}"}
+  loop_control:
+    label: "{{ item.file }}"
+  register: ispconfig_server_cert_files
+  no_log: "{{ ispconfig_no_log }}"
+
+# ── default TLS site (443) ─────────────────────────────────────────────────
+- name: Default TLS site
+  ansible.builtin.template:
+    src: default-ssl.conf.j2
+    dest: "/etc/apache2/sites-available/{{ ispconfig_default_tls_site_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: ispconfig_tls_site_file
+  when: ispconfig_default_tls_site | bool
+
+- name: Default TLS site enabled (or gone, when the flag is off)  # noqa risky-file-permissions (a symlink has no mode of its own)
+  ansible.builtin.file:
+    path: "/etc/apache2/sites-enabled/{{ ispconfig_default_tls_site_file }}"
+    src: "{{ '../sites-available/' ~ ispconfig_default_tls_site_file if ispconfig_default_tls_site | bool else omit }}"
+    state: "{{ 'link' if ispconfig_default_tls_site | bool else 'absent' }}"
+    force: "{{ ansible_check_mode }}"   # --check: the site file isn't written, so its target is missing
+  register: ispconfig_tls_site_link
+
+- name: Default TLS site file gone (flag off)
+  ansible.builtin.file:
+    path: "/etc/apache2/sites-available/{{ ispconfig_default_tls_site_file }}"
+    state: absent
+  register: ispconfig_tls_site_removed
+  when: not (ispconfig_default_tls_site | bool)
+
+- name: Apache configuration test, then reload
+  when: >-
+    (ispconfig_server_cert_files is changed or ispconfig_tls_site_file is changed
+     or ispconfig_tls_site_link is changed or ispconfig_tls_site_removed is changed)
+    and not ansible_check_mode
+  block:
+    - name: Apache configuration test
+      ansible.builtin.command: apache2ctl configtest
+      changed_when: false
+
+    - name: Reload Apache
+      ansible.builtin.systemd_service:
+        name: apache2
+        state: reloaded
+
+# ── mail certificate ───────────────────────────────────────────────────────
+- name: Mail certificate paths
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: ["{{ ispconfig_mail_cert_file }}", "{{ ispconfig_mail_key_file }}"]
+  register: ispconfig_mail_paths
+
+# The installer (and every ISPConfig update) makes these links to ispserver.*; writing through
+# a link would overwrite the server certificate, so the links go first.
+- name: Remove the installer's links (they point at the server certificate)
+  ansible.builtin.file:
+    path: "{{ item.item }}"
+    state: absent
+  loop: "{{ ispconfig_mail_paths.results | selectattr('stat.islnk', 'defined') | selectattr('stat.islnk') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: ispconfig_mail_links_removed
+
+- name: Mail certificate files
+  ansible.builtin.copy:
+    dest: "{{ item.dest }}"
+    content: "{{ item.content | trim }}\n"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {dest: "{{ ispconfig_mail_cert_file }}", mode: "0644", content: "{{ ispconfig_mail_cert_fullchain }}"}
+    - {dest: "{{ ispconfig_mail_key_file }}", mode: "0600", content: "{{ ispconfig_mail_cert_key }}"}
+  loop_control:
+    label: "{{ item.dest }}"
+  register: ispconfig_mail_cert_files
+  no_log: "{{ ispconfig_no_log }}"
+
+- name: Reload Postfix and dovecot
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: reloaded
+  loop: [postfix, dovecot]
+  when: >-
+    (ispconfig_mail_cert_files is changed or ispconfig_mail_links_removed is changed)
+    and not ansible_check_mode
