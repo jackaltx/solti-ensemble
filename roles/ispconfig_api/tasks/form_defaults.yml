@@ -1,0 +1,29 @@
+---
+# The panel's form defaults, read on the server. Sets ispconfig_api_form_defaults:
+# {client: {...}, web_vhost_domain: {...}, ...}, keyed by form name. Empty defaults are left out:
+# the API fills some fields only when they are missing (mail_user uid/gid: an empty uid would be
+# stored as 0, root), and it treats a missing field like an empty one everywhere else.
+- name: Read the panel form defaults
+  ansible.builtin.command:
+    argv: [php, --, defaults, "{{ item.module }}", "{{ item.form }}"]
+    stdin: "{{ lookup('ansible.builtin.file', 'api_helper.php') }}"
+  loop:
+    - {module: client, form: client}
+    - {module: sites, form: web_vhost_domain}
+    - {module: mail, form: mail_domain}
+    - {module: mail, form: mail_user}
+    - {module: sites, form: database_user}
+    - {module: sites, form: database}
+    - {module: sites, form: ftp_user}
+  loop_control:
+    label: "{{ item.form }}"
+  register: ispconfig_api_defaults_run
+  changed_when: false
+  check_mode: false
+
+- name: Keep the form defaults
+  ansible.builtin.set_fact:
+    ispconfig_api_form_defaults: >-
+      {{ dict(ispconfig_api_defaults_run.results | map(attribute='item.form')
+              | zip(ispconfig_api_defaults_run.results | map(attribute='stdout') | map('from_json')
+                    | map('dict2items') | map('rejectattr', 'value', 'eq', '') | map('items2dict'))) }}

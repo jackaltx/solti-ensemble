@@ -1,0 +1,188 @@
+---
+# Apply a seed through the API: add what is missing, by name; never change or delete what exists.
+# A difference between the server and the seed fails the run (it is reported, not fixed).
+# Input:
+#   ispconfig_api_seed            the seed (solti-inventory/solti-builder/seeds/ispconfig/<name>.yml)
+#   ispconfig_api_seed_passwords  {"client:<username>": .., "mailbox:<email>": .., "dbuser:<name>": ..}
+# Needs an open session (login.yml). Output:
+#   ispconfig_api_seed_ids        {clients: {username: client_id}, websites: {domain: domain_id}, ...}
+#   ispconfig_api_seed_added      what this run added
+# ISPConfig links objects by integer IDs: a site belongs to client_id 1, a database to the site's
+# domain_id and a database user's ID. The seed uses names; the IDs are looked up here.
+- name: Check the seed
+  ansible.builtin.assert:
+    that:
+      - ispconfig_api_seed.seed is defined
+      - _unsupported | length == 0
+    fail_msg: "seed sections not supported yet (not empty): {{ _unsupported }}"
+    quiet: true
+  vars:
+    _unsupported: >-
+      {{ ['dns_zones', 'mail_forwards', 'ftp_users', 'shell_users', 'cron_jobs']
+         | select('in', ispconfig_api_seed)
+         | reject('in', ispconfig_api_seed | dict2items | selectattr('value', 'falsy') | map(attribute='key') | list)
+         | list }}
+
+- name: Start
+  ansible.builtin.set_fact:
+    ispconfig_api_seed_ids: {clients: {}, websites: {}, mail_domains: {}, mailboxes: {}, database_users: {}, databases: {}}
+    ispconfig_api_seed_added: []
+    ispconfig_api_seed_differences: []
+
+- name: Panel form defaults
+  ansible.builtin.include_tasks: form_defaults.yml
+
+- name: Clients
+  ansible.builtin.include_tasks: seed_client.yml
+  loop: "{{ ispconfig_api_seed.clients | default([]) }}"
+  loop_control: {loop_var: _client, label: "{{ _client.username }}"}
+
+- name: Websites
+  ansible.builtin.include_tasks: seed_object.yml
+  loop: "{{ ispconfig_api_seed.websites | default([]) }}"
+  loop_control: {loop_var: _item, label: "{{ _item.domain }}"}
+  vars:
+    _params:
+      server_id: "{{ ispconfig_api_server_id }}"
+      domain: "{{ _item.domain }}"
+      php: "{{ _item.php | default('php-fpm') }}"
+      pm: "{{ _item.pm | default('ondemand') }}"
+      suexec: "{{ (_item.suexec | default(true)) | ternary('y', 'n') }}"
+      ssl: "{{ (_item.ssl | default(false)) | ternary('y', 'n') }}"
+      ssl_letsencrypt: "{{ (_item.letsencrypt | default(false)) | ternary('y', 'n') }}"
+      active: "y"
+    _obj:
+      kind: websites
+      name: "{{ _item.domain }}"
+      get_method: sites_web_domain_get
+      get_args: {primary_id: {domain: "{{ _item.domain }}"}}
+      add_method: sites_web_domain_add
+      add_args:
+        client_id: "{{ ispconfig_api_seed_ids.clients[_item.client] | default(0) }}"
+        params: >-
+          {{ ispconfig_api_form_defaults.web_vhost_domain | combine(ispconfig_api_corrections.web_vhost_domain)
+             | combine(_params) | combine(_item.extra | default({}))
+             | dict2items | rejectattr('value', 'none') | items2dict }}
+        readonly: false
+      id_field: domain_id
+      compare: "{{ _params | dict2items | rejectattr('key', 'eq', 'server_id') | items2dict }}"
+
+- name: Mail domains
+  ansible.builtin.include_tasks: seed_object.yml
+  loop: "{{ ispconfig_api_seed.mail_domains | default([]) }}"
+  loop_control: {loop_var: _item, label: "{{ _item.domain }}"}
+  vars:
+    _params:
+      server_id: "{{ ispconfig_api_server_id }}"
+      domain: "{{ _item.domain }}"
+      dkim: "{{ (_item.dkim | default(false)) | ternary('y', 'n') }}"
+      active: "y"
+    _obj:
+      kind: mail_domains
+      name: "{{ _item.domain }}"
+      get_method: mail_domain_get_by_domain
+      get_args: {domain: "{{ _item.domain }}"}
+      add_method: mail_domain_add
+      add_args:
+        client_id: "{{ ispconfig_api_seed_ids.clients[_item.client] | default(0) }}"
+        params: >-
+          {{ ispconfig_api_form_defaults.mail_domain | combine(ispconfig_api_corrections.mail_domain)
+             | combine(_params) | combine(_item.extra | default({})) }}
+      id_field: domain_id
+      compare: "{{ _params | dict2items | rejectattr('key', 'eq', 'server_id') | items2dict }}"
+
+- name: Mailboxes
+  ansible.builtin.include_tasks: seed_object.yml
+  loop: "{{ ispconfig_api_seed.mailboxes | default([]) }}"
+  loop_control: {loop_var: _item, label: "{{ _item.email }}"}
+  vars:
+    _domain: "{{ _item.email.split('@') | last }}"
+    _owner: >-
+      {{ (ispconfig_api_seed.mail_domains | selectattr('domain', 'eq', _domain) | first).client }}
+    _params:
+      server_id: "{{ ispconfig_api_server_id }}"
+      email: "{{ _item.email }}"
+      login: "{{ _item.email }}"
+      name: "{{ _item.name | default(_item.email.split('@') | first) }}"
+      quota: "{{ _item.quota | default(0) }}"
+      disableimap: "{{ (_item.imap | default(true)) | ternary('n', 'y') }}"
+      disablepop3: "{{ (_item.pop3 | default(true)) | ternary('n', 'y') }}"
+      disablesmtp: "{{ (_item.smtp | default(true)) | ternary('n', 'y') }}"
+    _obj:
+      kind: mailboxes
+      name: "{{ _item.email }}"
+      get_method: mail_user_get
+      get_args: {primary_id: {email: "{{ _item.email }}"}}
+      add_method: mail_user_add
+      add_args:
+        client_id: "{{ ispconfig_api_seed_ids.clients[_owner] | default(0) }}"
+        params: >-
+          {{ ispconfig_api_form_defaults.mail_user | combine(ispconfig_api_corrections.mail_user)
+             | combine(_params) | combine({'password': ispconfig_api_seed_passwords['mailbox:' ~ _item.email]})
+             | combine(_item.extra | default({})) }}
+      id_field: mailuser_id
+      compare: "{{ _params | dict2items | rejectattr('key', 'eq', 'server_id') | items2dict }}"
+
+- name: Database users
+  ansible.builtin.include_tasks: seed_object.yml
+  loop: "{{ ispconfig_api_seed.databases | default([]) }}"
+  loop_control: {loop_var: _item, label: "{{ _item.user }}"}
+  vars:
+    _params:
+      server_id: "{{ ispconfig_api_server_id }}"
+      database_user: "{{ _item.user }}"
+    _obj:
+      kind: database_users
+      name: "{{ _item.user }}"
+      get_method: sites_database_user_get
+      get_args: {primary_id: {database_user: "{{ _item.user }}"}}
+      add_method: sites_database_user_add
+      add_args:
+        client_id: "{{ ispconfig_api_seed_ids.clients[_item.client] | default(0) }}"
+        params: >-
+          {{ ispconfig_api_form_defaults.database_user | combine(ispconfig_api_corrections.database_user)
+             | combine(_params) | combine({'database_password': ispconfig_api_seed_passwords['dbuser:' ~ _item.user]}) }}
+      id_field: database_user_id
+      compare: {database_user: "{{ _item.user }}"}
+
+- name: Databases
+  ansible.builtin.include_tasks: seed_object.yml
+  loop: "{{ ispconfig_api_seed.databases | default([]) }}"
+  loop_control: {loop_var: _item, label: "{{ _item.name }}"}
+  vars:
+    # the panel puts every database on a website; the seed names it, or the client's first site
+    _site: >-
+      {{ _item.site | default((ispconfig_api_seed.websites | selectattr('client', 'eq', _item.client) | first).domain) }}
+    _params:
+      server_id: "{{ ispconfig_api_server_id }}"
+      type: "{{ _item.type | default('mysql') }}"
+      database_name: "{{ _item.name }}"
+      database_user_id: "{{ ispconfig_api_seed_ids.database_users[_item.user] | default(0) }}"
+      parent_domain_id: "{{ ispconfig_api_seed_ids.websites[_site] | default(0) }}"
+      active: "y"
+    _obj:
+      kind: databases
+      name: "{{ _item.name }}"
+      get_method: sites_database_get
+      get_args: {primary_id: {database_name: "{{ _item.name }}"}}
+      add_method: sites_database_add
+      add_args:
+        client_id: "{{ ispconfig_api_seed_ids.clients[_item.client] | default(0) }}"
+        params: >-
+          {{ ispconfig_api_form_defaults.database | combine(ispconfig_api_corrections.database)
+             | combine(_params) | combine(_item.extra | default({})) }}
+      id_field: database_id
+      compare: "{{ _params | dict2items | rejectattr('key', 'eq', 'server_id') | items2dict }}"
+
+- name: "Added and differences: seed {{ ispconfig_api_seed.seed }}"
+  ansible.builtin.debug:
+    msg:
+      added: "{{ ispconfig_api_seed_added }}"
+      ids: "{{ ispconfig_api_seed_ids }}"
+      differences: "{{ ispconfig_api_seed_differences }}"
+
+- name: "Check: the server matches the seed, nothing is changed to match: {{ ispconfig_api_seed.seed }}"
+  ansible.builtin.assert:
+    that: ispconfig_api_seed_differences | length == 0
+    fail_msg: "{{ ispconfig_api_seed_differences }}"
+    quiet: true

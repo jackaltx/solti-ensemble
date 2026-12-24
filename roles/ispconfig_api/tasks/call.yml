@@ -1,0 +1,47 @@
+---
+# One API call. Input: ispconfig_api_method, ispconfig_api_args (the function's arguments by name,
+# without session_id), ispconfig_api_write (true for add/update/delete: skipped in check mode and
+# reported as a change), ispconfig_api_fault_ok (true: an API fault, e.g. "no_client_found", is a
+# result, not a failure). Output: ispconfig_api_result (the response; {} when skipped or a fault).
+- name: "API {{ ispconfig_api_method }}"
+  ansible.builtin.uri:
+    url: "{{ ispconfig_api_url }}?{{ ispconfig_api_method }}"
+    method: POST
+    body_format: json
+    body: "{{ {'session_id': ispconfig_api_session} | combine(ispconfig_api_args | default({})) }}"
+    validate_certs: "{{ ispconfig_api_validate_certs }}"
+    timeout: "{{ ispconfig_api_timeout }}"
+  register: ispconfig_api_call_run
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  when: not (ispconfig_api_write | default(false) and ansible_check_mode)
+  changed_when: ispconfig_api_write | default(false) | bool
+  failed_when: false
+  no_log: "{{ ispconfig_api_no_log }}"
+
+- name: "Check: the API answered ok, or a fault the caller accepts"
+  ansible.builtin.assert:
+    that: >-
+      ispconfig_api_call_run is skipped
+      or ispconfig_api_call_run.json.code | default('') == 'ok'
+      or (ispconfig_api_fault_ok | default(false) and ispconfig_api_call_run.json.code | default('') == 'remote_fault')
+    fail_msg: >-
+      {{ ispconfig_api_method }}:
+      {{ ispconfig_api_call_run.json.code | default('HTTP ' ~ ispconfig_api_call_run.status | default('?')) }}
+      {{ ispconfig_api_call_run.json.message | default(ispconfig_api_call_run.content | default(ispconfig_api_call_run.msg | default('')) | truncate(300)) }}
+    quiet: true
+
+- name: "Skipped in check mode, would change: {{ ispconfig_api_method }}"
+  ansible.builtin.debug:
+    msg: "{{ ispconfig_api_method }} would run"
+  changed_when: true
+  when: ispconfig_api_write | default(false) and ansible_check_mode
+
+- name: Keep the result
+  ansible.builtin.set_fact:
+    ispconfig_api_result: >-
+      {{ ispconfig_api_call_run.json.response
+         if (ispconfig_api_call_run.json.code | default('')) == 'ok' and ispconfig_api_call_run.json.response
+         else {} }}
+  no_log: "{{ ispconfig_api_no_log }}"

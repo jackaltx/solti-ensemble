@@ -22,6 +22,7 @@ The collection provides integrated automation with clear patterns:
 - **nfs-client**: Storage integration for distributed deployments with optimized performance
 - **ispconfig_backup**: A generic, git-based configuration backup and audit role for ISPConfig environments
 - **ispconfig_cert_converge**: Converges SSL certificates for ISPConfig
+- **ispconfig_api**: ISPConfig's remote API from Ansible: API user, calls, seeds by name
 
 ### Development & Platform Pipeline
 
@@ -58,6 +59,10 @@ The collection provides integrated automation with clear patterns:
 ### [ispconfig_cert_converge](roles/ispconfig_cert_converge/README.md)
 
 **ISPConfig Certificate Converge** - This role converges SSL certificates for ISPConfig.
+
+### [ispconfig_api](roles/ispconfig_api/README.md)
+
+**ISPConfig remote API** - Turns the API on per instance, writes the API user (address list required), makes calls from the controller, and applies a seed (clients, websites, mail, databases) by name, sending the panel's defaults so API-made objects match panel-made ones.
 
 ## Database & Storage Roles
 

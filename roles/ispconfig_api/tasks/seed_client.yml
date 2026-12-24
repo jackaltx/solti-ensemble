@@ -1,0 +1,65 @@
+---
+# One client (seed.yml loops here with _client). The lookup by username gives the panel login
+# (sys_user) and its client_id; the client's own record comes from client_get.
+- name: "Look up client {{ _client.username }}"
+  ansible.builtin.include_tasks: call.yml
+  vars:
+    ispconfig_api_method: client_get_by_username
+    ispconfig_api_args: {username: "{{ _client.username }}"}
+    ispconfig_api_fault_ok: true          # "no_client_found"
+    ispconfig_api_write: false
+
+- name: "Values from the seed: client {{ _client.username }}"
+  ansible.builtin.set_fact:
+    ispconfig_api_client_id: "{{ ispconfig_api_result.client_id | default(0) | int }}"
+    ispconfig_api_client_params: >-
+      {%- set p = {'company_name': _client.name, 'contact_name': _client.name,
+                   'username': _client.username, 'email': _client.email} -%}
+      {%- for k, v in (_client.limits | default({})).items() -%}
+        {%- set _ = p.update({'limit_' ~ k: v | string}) -%}
+      {%- endfor -%}
+      {{ p }}
+
+- name: "Record: client {{ _client.username }}"
+  ansible.builtin.include_tasks: call.yml
+  vars:
+    ispconfig_api_method: client_get
+    ispconfig_api_args: {client_id: "{{ ispconfig_api_client_id }}"}
+    ispconfig_api_fault_ok: false
+    ispconfig_api_write: false
+  when: ispconfig_api_client_id | int > 0
+
+- name: "Add client {{ _client.username }}"
+  ansible.builtin.include_tasks: call.yml
+  vars:
+    ispconfig_api_method: client_add
+    ispconfig_api_args:
+      reseller_id: 0
+      params: >-
+        {{ ispconfig_api_form_defaults.client | dict2items
+           | rejectattr('key', 'match', '^default_[a-z_]+server$|.*_servers$') | items2dict
+           | combine(ispconfig_api_corrections.client)
+           | combine(ispconfig_api_client_params)
+           | combine({'password': ispconfig_api_seed_passwords['client:' ~ _client.username]})
+           | combine(_client.extra | default({})) }}
+    ispconfig_api_fault_ok: false
+    ispconfig_api_write: true
+  when: ispconfig_api_client_id | int == 0
+
+- name: "Keep client {{ _client.username }}"
+  ansible.builtin.set_fact:
+    ispconfig_api_seed_ids: >-
+      {{ ispconfig_api_seed_ids | combine({'clients': {_client.username:
+           (ispconfig_api_client_id | int) if ispconfig_api_client_id | int > 0
+           else (ispconfig_api_result if ispconfig_api_result is not mapping else 0) | int}}, recursive=true) }}
+    ispconfig_api_seed_added: "{{ ispconfig_api_seed_added + (['clients ' ~ _client.username] if ispconfig_api_client_id | int == 0 else []) }}"
+    ispconfig_api_seed_differences: >-
+      {%- set d = [] -%}
+      {%- if ispconfig_api_client_id | int > 0 -%}
+        {%- for k, v in ispconfig_api_client_params.items() -%}
+          {%- if (ispconfig_api_result[k] | default('(missing)') | string) != (v | string) -%}
+            {%- set _ = d.append('clients ' ~ _client.username ~ ': ' ~ k ~ ' is ' ~ (ispconfig_api_result[k] | default('(missing)')) ~ ', seed says ' ~ v) -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {{ ispconfig_api_seed_differences + d }}

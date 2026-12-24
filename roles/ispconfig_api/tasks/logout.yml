@@ -1,0 +1,15 @@
+---
+- name: API logout
+  ansible.builtin.uri:
+    url: "{{ ispconfig_api_url }}?logout"
+    method: POST
+    body_format: json
+    body: {session_id: "{{ ispconfig_api_session }}"}
+    validate_certs: "{{ ispconfig_api_validate_certs }}"
+    timeout: "{{ ispconfig_api_timeout }}"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  failed_when: false
+  no_log: "{{ ispconfig_api_no_log }}"
+  when: ispconfig_api_session is defined

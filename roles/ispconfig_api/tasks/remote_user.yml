@@ -1,0 +1,37 @@
+---
+# The API user, on the ISPConfig server (become). Idempotent: password (checked against the stored
+# crypt hash), address list and function groups are compared; only a difference writes.
+- name: Check the API user settings
+  ansible.builtin.assert:
+    that:
+      - ispconfig_api_password | length >= 16
+      - ispconfig_api_remote_ips | length > 0 or ispconfig_api_allow_any_address | bool
+    fail_msg: >-
+      ispconfig_api_password (16+ characters) is required, and ispconfig_api_remote_ips: an empty
+      list lets every address use the API (set ispconfig_api_allow_any_address to mean that)
+    quiet: true
+
+- name: Remote API on (security_settings.ini; ISPConfig ships it off)
+  ansible.builtin.lineinfile:
+    path: /usr/local/ispconfig/security/security_settings.ini
+    regexp: '^remote_api_allowed='
+    line: remote_api_allowed=yes
+  when: ispconfig_api_allowed | bool
+
+- name: "API user {{ ispconfig_api_user }}"
+  ansible.builtin.command:
+    argv: [php, --, remote_user, "{{ '1' if ansible_check_mode else '0' }}"]
+    stdin: "{{ lookup('ansible.builtin.file', 'api_helper.php') }}"
+  environment:
+    ISPC_USER: "{{ ispconfig_api_user }}"
+    ISPC_PASSWORD: "{{ ispconfig_api_password }}"
+    ISPC_IPS: "{{ ispconfig_api_remote_ips | join(',') }}"
+    ISPC_GROUPS: "{{ ispconfig_api_function_groups | to_json }}"
+  register: ispconfig_api_remote_user_run
+  changed_when: (ispconfig_api_remote_user_run.stdout | from_json).changed
+  check_mode: false                   # the helper itself does not write in check mode
+  no_log: "{{ ispconfig_api_no_log }}"
+
+- name: API user result
+  ansible.builtin.debug:
+    msg: "{{ ispconfig_api_remote_user_run.stdout | from_json }}"

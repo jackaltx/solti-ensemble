@@ -1,0 +1,68 @@
+---
+# ispconfig_api — use ISPConfig 3's remote API (JSON, remote_api_version 2) from Ansible.
+# Task files, each callable with tasks_from (there is no main):
+#   remote_user  create/update the API user in ISPConfig's database, on the server (ISPConfig has
+#                no API call for it; the panel's System > Remote Users writes the same row)
+#   login / logout / call / wait   API calls, from the controller (delegate_to localhost)
+#   form_defaults                  the panel form defaults, read on the server
+#   seed                           apply a seed (clients, websites, mail, databases) by name
+ispconfig_api_no_log: "{{ mylab_nolog | default(true) }}"
+
+ispconfig_api_url: "https://{{ ispconfig_fqdn | default(ansible_host) }}:8080/remote/json.php"
+ispconfig_api_validate_certs: true
+ispconfig_api_timeout: 60
+ispconfig_api_user: solti
+ispconfig_api_password: ""          # required; the caller keeps it (secrets file or Vault)
+
+# ISPConfig 3.4 ships with the remote API off (security_settings.ini remote_api_allowed=no; every
+# call answers "Remote API is disabled in security settings."). Out-of-box stays unless an
+# instance turns it on: true writes remote_api_allowed=yes (remote_user.yml).
+ispconfig_api_allowed: false
+
+# Who may use the API. ISPConfig: remote_access=n → only the server itself; remote_access=y with
+# an empty list → EVERY address. The role always sets y and refuses an empty list unless
+# ispconfig_api_allow_any_address is true.
+ispconfig_api_remote_ips: []
+ispconfig_api_allow_any_address: false
+
+# Function groups by their label in the panel (System > Remote Users)
+ispconfig_api_function_groups:
+  - Server functions
+  - Client functions
+  - Sites Domain functions
+  - Mail domain functions
+  - Mail user functions
+  - Sites database functions
+  - Sites FTP-User functions
+  - Monitor functions
+
+ispconfig_api_server_id: 1          # single-server setup: everything on server 1
+
+# wait: changes go into ISPConfig's job queue; its cron job (server.sh, every minute) applies them
+ispconfig_api_wait_retries: 30
+ispconfig_api_wait_delay: 10
+
+# seed: the API fills only checkboxes and server fields from the panel's defaults; a count left out
+# stays 0 where the panel says -1 (unlimited), so the role sends the panel's form defaults first,
+# then these corrections where a form default is not what the panel saves, then the seed's values.
+# A correction of null means "do not send": the server fills the field (only for websites so far).
+# Server fields (default_*server, *_servers) are never sent from the defaults: left out, client_add
+# picks the default server only when it runs that service (the form says XMPP server 1; none runs).
+ispconfig_api_corrections:
+  client:
+    template_master: "0"            # form default 1; there are no client templates
+    web_php_options: "no,php-fpm"   # form default ''; System Config sites.web_php_options
+    ssh_chroot: "no,jailkit"        # form default ''
+    country: ""                     # form default EN (from the panel language), not a country:
+                                    #   refused; the panel's select falls back to its empty option
+  web_vhost_domain:
+    type: vhost                     # form default 'y' (a read-only field)
+    vhost_type: name                # form default 'y'
+    http_port: "80"                 # form default 0: refused (the panel fills it from the server)
+    https_port: "443"
+    php_open_basedir: null          # form default 'All': refused; left out, the server sets it
+  ftp_user: {}
+  mail_domain: {}
+  mail_user: {}
+  database: {}
+  database_user: {}

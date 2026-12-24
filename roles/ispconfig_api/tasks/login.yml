@@ -1,0 +1,30 @@
+---
+# Open an API session from the controller. Sets ispconfig_api_session (valid 30 minutes).
+- name: API login
+  ansible.builtin.uri:
+    url: "{{ ispconfig_api_url }}?login"
+    method: POST
+    body_format: json
+    body: {username: "{{ ispconfig_api_user }}", password: "{{ ispconfig_api_password }}"}
+    validate_certs: "{{ ispconfig_api_validate_certs }}"
+    timeout: "{{ ispconfig_api_timeout }}"
+  register: ispconfig_api_login_run
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  failed_when: false
+  no_log: "{{ ispconfig_api_no_log }}"
+
+- name: "Check: the API let us in"
+  ansible.builtin.assert:
+    that: ispconfig_api_login_run.json.code | default('') == 'ok'
+    fail_msg: >-
+      API login as {{ ispconfig_api_user }} at {{ ispconfig_api_url }} failed:
+      {{ ispconfig_api_login_run.json.code | default('HTTP ' ~ ispconfig_api_login_run.status | default('?')) }}
+      {{ ispconfig_api_login_run.json.message | default(ispconfig_api_login_run.content | default(ispconfig_api_login_run.msg | default('')) | truncate(200)) }}
+    quiet: true
+
+- name: Keep the session
+  ansible.builtin.set_fact:
+    ispconfig_api_session: "{{ ispconfig_api_login_run.json.response }}"
+  no_log: "{{ ispconfig_api_no_log }}"

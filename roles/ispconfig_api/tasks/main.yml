@@ -1,0 +1,4 @@
+---
+- name: There is no main (use tasks_from)
+  ansible.builtin.fail:
+    msg: "Use tasks_from: remote_user | login | call | wait | logout | form_defaults | seed"

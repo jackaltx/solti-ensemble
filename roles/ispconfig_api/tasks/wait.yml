@@ -1,0 +1,19 @@
+---
+# Wait until ISPConfig's job queue is empty: the server has applied every change (vhosts, mail
+# accounts, databases exist on disk). Its cron job (server.sh) runs every minute.
+- name: Wait for the job queue to empty
+  ansible.builtin.uri:
+    url: "{{ ispconfig_api_url }}?monitor_jobqueue_count"
+    method: POST
+    body_format: json
+    body: {session_id: "{{ ispconfig_api_session }}", server_id: 0}
+    validate_certs: "{{ ispconfig_api_validate_certs }}"
+    timeout: "{{ ispconfig_api_timeout }}"
+  register: ispconfig_api_queue
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  until: ispconfig_api_queue.json.code | default('') == 'ok' and ispconfig_api_queue.json.response | int == 0
+  retries: "{{ ispconfig_api_wait_retries }}"
+  delay: "{{ ispconfig_api_wait_delay }}"
+  no_log: "{{ ispconfig_api_no_log }}"

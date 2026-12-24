@@ -1,0 +1,47 @@
+---
+# One seed object (seed.yml loops here). Input _obj:
+#   kind, name        where its ID goes: ispconfig_api_seed_ids[kind][name]
+#   get_method, get_args     lookup by name (a list or a record comes back)
+#   add_method, add_args     only when the lookup finds nothing
+#   id_field          the ID column of the record
+#   compare           {field: value} the server's record must have (differences are reported)
+- name: "Look up: {{ _obj.kind ~ ' ' ~ _obj.name }}"
+  ansible.builtin.include_tasks: call.yml
+  vars:
+    ispconfig_api_method: "{{ _obj.get_method }}"
+    ispconfig_api_args: "{{ _obj.get_args }}"
+    ispconfig_api_fault_ok: true
+    ispconfig_api_write: false
+
+- name: "Found?: {{ _obj.kind ~ ' ' ~ _obj.name }}"
+  ansible.builtin.set_fact:
+    ispconfig_api_found: >-
+      {{ ispconfig_api_result if ispconfig_api_result is mapping
+         else (ispconfig_api_result | first if ispconfig_api_result | length > 0 else {}) }}
+
+- name: "Add: {{ _obj.kind ~ ' ' ~ _obj.name }}"
+  ansible.builtin.include_tasks: call.yml
+  vars:
+    ispconfig_api_method: "{{ _obj.add_method }}"
+    ispconfig_api_args: "{{ _obj.add_args }}"
+    ispconfig_api_fault_ok: false
+    ispconfig_api_write: true
+  when: ispconfig_api_found | length == 0
+
+- name: "Keep the ID: {{ _obj.kind ~ ' ' ~ _obj.name }}"
+  ansible.builtin.set_fact:
+    ispconfig_api_seed_ids: >-
+      {{ ispconfig_api_seed_ids | combine({_obj.kind: {_obj.name:
+           (ispconfig_api_found[_obj.id_field] if ispconfig_api_found | length > 0
+            else (ispconfig_api_result if ispconfig_api_result is not mapping else 0)) | int}}, recursive=true) }}
+    ispconfig_api_seed_added: "{{ ispconfig_api_seed_added + ([_obj.kind ~ ' ' ~ _obj.name] if ispconfig_api_found | length == 0 else []) }}"
+    ispconfig_api_seed_differences: >-
+      {%- set d = [] -%}
+      {%- if ispconfig_api_found | length > 0 -%}
+        {%- for k, v in _obj.compare.items() -%}
+          {%- if (ispconfig_api_found[k] | default('(missing)') | string) != (v | string) -%}
+            {%- set _ = d.append(_obj.kind ~ ' ' ~ _obj.name ~ ': ' ~ k ~ ' is ' ~ (ispconfig_api_found[k] | default('(missing)')) ~ ', seed says ' ~ v) -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {{ ispconfig_api_seed_differences + d }}
