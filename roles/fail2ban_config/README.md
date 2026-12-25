@@ -142,6 +142,9 @@ fail2ban_abuseipdb_enabled: false    # on requires fail2ban_abuseipdb_api (the r
 fail2ban_abuseipdb_api: ""           # per host: inventory (ansible-vault), Vault or a secrets file
 fail2ban_ignoreip_extra: []          # operator hosts never banned
 fail2ban_watch_default_vhost: true   # apache jails also watch /var/log/apache2/{access,error}.log
+fail2ban_ispconfig_api_jail: false   # ispconfig profile: ban (1 hit, 1 week) a RIGHT API password used
+                                     #   from an address not on the API user's list (a leaked password;
+                                     #   ISPConfig logs wrong API passwords nowhere). For an API that is on
 fail2ban_enable_groups: []           # e.g. [matrix], [ftp], [wordpress] on top of the profile
 fail2ban_disable_groups: []
 fail2ban_matrix_logpath: /var/log/ispconfig/httpd/matrix.jackaltx.com/access.log

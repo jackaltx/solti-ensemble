@@ -18,6 +18,11 @@ fail2ban_ignoreip_extra: []
 # requests to the bare IP or an unknown name land there, and scanners use it.
 fail2ban_watch_default_vhost: true
 
+# ispconfig-api jail: a right API password from an address not on the API user's list (a leaked
+# password; wrong passwords are logged nowhere). For servers with ISPConfig's remote API on; the
+# installer ships it off (fleur: off), so the jail is off unless the instance asks.
+fail2ban_ispconfig_api_jail: false
+
 # Group "matrix": the proxied Matrix site's access log
 fail2ban_matrix_logpath: /var/log/ispconfig/httpd/matrix.jackaltx.com/access.log
 
@@ -89,6 +94,7 @@ fail2ban_jails:
       - apache-4xx.conf
       - apache-auth.conf
       - ispconfig-auth.conf
+      - ispconfig-api.conf
       - apache-malicious.conf
       - named-amplification.conf
       - named-ddos.conf
@@ -150,6 +156,7 @@ fail2ban_custom_filters:
   - apache-matrix-abuse.conf
   - gitea.conf
   - ispconfig-auth.conf
+  - ispconfig-api.conf
   - named-amplification.conf
   - named-ddos.conf
   - named-denied-custom.conf
