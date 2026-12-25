@@ -30,6 +30,7 @@
                              dns_zones: {}, dns_records: {}}
     ispconfig_api_seed_added: []
     ispconfig_api_seed_differences: []
+    ispconfig_api_php_versions: {}
 
 - name: Panel form defaults
   ansible.builtin.include_tasks: form_defaults.yml
@@ -38,6 +39,34 @@
   ansible.builtin.include_tasks: seed_client.yml
   loop: "{{ ispconfig_api_seed.clients | default([]) }}"
   loop_control: {loop_var: _client, label: "{{ _client.username }}"}
+
+# A website's PHP version (ledger O28): php_version names an entry of System > Additional PHP
+# Versions ("PHP 8.2"), pinned: the site stays on it when the system PHP changes. Left out = the
+# server's default PHP (server_php_id 0), which follows the system PHP. The API takes the entry's
+# ID; the panel's own list is read here (server_get_php_versions, full records) and the name looked up.
+- name: PHP versions the server offers
+  ansible.builtin.include_tasks: php_versions.yml
+  loop: >-
+    {{ ispconfig_api_seed.websites | default([]) | selectattr('php_version', 'defined')
+       | map(attribute='php', default='php-fpm') | unique | list }}
+  loop_control: {loop_var: _php_mode}
+
+- name: "Check: each website's php_version is offered by the server for its PHP mode"
+  ansible.builtin.assert:
+    that: _missing | length == 0
+    fail_msg: >-
+      not offered by the server (System > Additional PHP Versions): {{ _missing }};
+      offered: {{ ispconfig_api_php_versions }}
+    quiet: true
+  vars:
+    _missing: >-
+      {%- set m = [] -%}
+      {%- for w in ispconfig_api_seed.websites | default([]) if w.php_version is defined -%}
+        {%- if w.php_version not in ispconfig_api_php_versions[w.php | default('php-fpm')] | default({}) -%}
+          {%- set _ = m.append(w.domain ~ ': ' ~ w.php_version ~ ' (' ~ (w.php | default('php-fpm')) ~ ')') -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ m }}
 
 - name: Websites
   ansible.builtin.include_tasks: seed_object.yml
@@ -48,6 +77,9 @@
       server_id: "{{ ispconfig_api_server_id }}"
       domain: "{{ _item.domain }}"
       php: "{{ _item.php | default('php-fpm') }}"
+      server_php_id: >-
+        {{ (ispconfig_api_php_versions[_item.php | default('php-fpm')][_item.php_version]
+            if _item.php_version is defined else 0) | string }}
       pm: "{{ _item.pm | default('ondemand') }}"
       suexec: "{{ (_item.suexec | default(true)) | ternary('y', 'n') }}"
       ssl: "{{ (_item.ssl | default(false)) | ternary('y', 'n') }}"

@@ -66,6 +66,11 @@ A seed (YAML) has `seed:` (its name), `clients`, `websites`, `mail_domains`, `ma
 each item may carry `extra:` (raw API parameters). Mail forwards, FTP and shell users and cron jobs
 are not supported yet (the role refuses a seed that has them). A zone gets the panel's defaults,
 DNSSEC included (`dnssec: false` to turn it off); each record added raises the zone's serial.
+A website's `php_version` names an entry of System > Additional PHP Versions (`"PHP 8.2"`): the
+role looks its ID up (`server_get_php_versions`) and pins the site to it, so the site keeps that
+PHP when the system PHP changes; a name the server doesn't offer fails the run. Left out, the site
+gets the server's default PHP (`server_php_id` 0), which follows the system PHP. The panel picks
+the named entry; the API's form default is 0 (solti-builder ledger O28).
 Example: solti-builder's ispconfig-server recipe, step 07.
 
 ## Variables

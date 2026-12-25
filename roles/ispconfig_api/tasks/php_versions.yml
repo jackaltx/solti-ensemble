@@ -1,0 +1,23 @@
+---
+# The PHP versions the server offers for one PHP mode (seed.yml loops here). Input: _php_mode
+# (php-fpm, fast-cgi). Output: ispconfig_api_php_versions[_php_mode] = {name: server_php_id}.
+# Only the server-wide entries (client_id 0), as the API returns them.
+- name: "Look up: PHP versions for {{ _php_mode }}"
+  ansible.builtin.include_tasks: call.yml
+  vars:
+    ispconfig_api_method: server_get_php_versions
+    ispconfig_api_args:
+      server_id: "{{ ispconfig_api_server_id }}"
+      php: "{{ _php_mode }}"
+      get_full_data: true
+    ispconfig_api_fault_ok: false
+    ispconfig_api_write: false
+
+- name: "Keep: PHP versions for {{ _php_mode }}"
+  ansible.builtin.set_fact:
+    ispconfig_api_php_versions: >-
+      {{ ispconfig_api_php_versions | default({}) | combine({_php_mode:
+           dict((ispconfig_api_result if ispconfig_api_result is not mapping else [])
+                | map(attribute='name')
+                | zip((ispconfig_api_result if ispconfig_api_result is not mapping else [])
+                      | map(attribute='server_php_id') | map('int')))}) }}
