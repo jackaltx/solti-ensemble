@@ -1,0 +1,64 @@
+---
+# One DNS zone of a seed and its records (seed.yml loops here with _zone). A seed zone:
+#   origin: example.org            (stored with a trailing dot, as the panel does)
+#   client: <username>
+#   ns: ns1.example.org.           the SOA's primary name server
+#   mbox: hostmaster.example.org.  the SOA's mail address, @ written as a dot
+#   dnssec: true                   the panel's default (dnssec_wanted Y)
+#   records:
+#     - {type: A, name: www, data: 192.0.2.10}        name as the panel shows it: relative, or
+#     - {type: MX, name: example.org., data: mail.example.org., aux: 10}    the FQDN with a dot
+# Types: A, AAAA, CNAME, MX, NS, TXT. A record is found by zone + type + name + data; a record the
+# seed doesn't name is left alone. The API fills a record's server (from its zone), type and stamp;
+# each record added raises the zone's serial (update_serial), as the panel does.
+- name: "Zone: {{ _zone.origin }}"
+  ansible.builtin.include_tasks: seed_object.yml
+  vars:
+    _origin: "{{ _zone.origin | regex_replace('\\.$', '') }}."
+    _params:
+      server_id: "{{ ispconfig_api_server_id }}"
+      origin: "{{ _origin }}"
+      ns: "{{ _zone.ns }}"
+      mbox: "{{ _zone.mbox }}"
+      dnssec_wanted: "{{ (_zone.dnssec | default(true)) | ternary('Y', 'N') }}"
+      active: "Y"
+    _obj:
+      kind: dns_zones
+      name: "{{ _zone.origin }}"
+      get_method: dns_zone_get
+      get_args: {primary_id: {origin: "{{ _origin }}"}}
+      add_method: dns_zone_add
+      add_args:
+        client_id: "{{ ispconfig_api_seed_ids.clients[_zone.client] | default(0) }}"
+        params: >-
+          {{ ispconfig_api_form_defaults.dns_soa | combine(ispconfig_api_corrections.dns_soa)
+             | combine(_params) | combine({'serial': now(utc=true).strftime('%Y%m%d') ~ '01'})
+             | combine(_zone.extra | default({})) }}
+      id_field: id
+      compare: "{{ _params | dict2items | rejectattr('key', 'eq', 'server_id') | items2dict }}"
+
+- name: "Records: {{ _zone.origin }}"
+  ansible.builtin.include_tasks: seed_object.yml
+  loop: "{{ _zone.records | default([]) }}"
+  loop_control: {loop_var: _rr, label: "{{ _rr.type }} {{ _rr.name }} {{ _rr.data }}"}
+  vars:
+    _type: "{{ _rr.type | lower }}"
+    _zone_id: "{{ ispconfig_api_seed_ids.dns_zones[_zone.origin] }}"
+    _params: >-
+      {{ {'zone': _zone_id, 'name': _rr.name, 'data': _rr.data | string, 'active': 'Y'}
+         | combine({'aux': _rr.aux | string} if _rr.aux is defined else {})
+         | combine({'ttl': _rr.ttl | string} if _rr.ttl is defined else {}) }}
+    _obj:
+      kind: dns_records
+      name: "{{ _zone.origin }} {{ _rr.type | upper }} {{ _rr.name }} {{ _rr.data }}"
+      get_method: "dns_{{ _type }}_get"
+      get_args: {primary_id: {zone: "{{ _zone_id }}", name: "{{ _rr.name }}", data: "{{ _rr.data | string }}"}}
+      add_method: "dns_{{ _type }}_add"
+      add_args:
+        client_id: "{{ ispconfig_api_seed_ids.clients[_zone.client] | default(0) }}"
+        params: >-
+          {{ ispconfig_api_form_defaults['dns_' ~ _type] | combine(ispconfig_api_corrections.dns_rr)
+             | combine(_params) | combine(_rr.extra | default({})) }}
+        update_serial: true
+      id_field: id
+      compare: "{{ _params | dict2items | rejectattr('key', 'in', ['zone', 'name', 'data']) | items2dict }}"

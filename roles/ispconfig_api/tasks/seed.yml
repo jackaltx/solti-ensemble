@@ -5,7 +5,8 @@
 #   ispconfig_api_seed            the seed (solti-inventory/solti-builder/seeds/ispconfig/<name>.yml)
 #   ispconfig_api_seed_passwords  {"client:<username>": .., "mailbox:<email>": .., "dbuser:<name>": ..}
 # Needs an open session (login.yml). Output:
-#   ispconfig_api_seed_ids        {clients: {username: client_id}, websites: {domain: domain_id}, ...}
+#   ispconfig_api_seed_ids        {clients: {username: client_id}, websites: {domain: domain_id}, ...,
+#                                  dns_zones: {origin: id}, dns_records: {"<origin> <TYPE> <name> <data>": id}}
 #   ispconfig_api_seed_added      what this run added
 # ISPConfig links objects by integer IDs: a site belongs to client_id 1, a database to the site's
 # domain_id and a database user's ID. The seed uses names; the IDs are looked up here.
@@ -18,14 +19,15 @@
     quiet: true
   vars:
     _unsupported: >-
-      {{ ['dns_zones', 'mail_forwards', 'ftp_users', 'shell_users', 'cron_jobs']
+      {{ ['mail_forwards', 'ftp_users', 'shell_users', 'cron_jobs']
          | select('in', ispconfig_api_seed)
          | reject('in', ispconfig_api_seed | dict2items | selectattr('value', 'falsy') | map(attribute='key') | list)
          | list }}
 
 - name: Start
   ansible.builtin.set_fact:
-    ispconfig_api_seed_ids: {clients: {}, websites: {}, mail_domains: {}, mailboxes: {}, database_users: {}, databases: {}}
+    ispconfig_api_seed_ids: {clients: {}, websites: {}, mail_domains: {}, mailboxes: {}, database_users: {}, databases: {},
+                             dns_zones: {}, dns_records: {}}
     ispconfig_api_seed_added: []
     ispconfig_api_seed_differences: []
 
@@ -173,6 +175,11 @@
              | combine(_params) | combine(_item.extra | default({})) }}
       id_field: database_id
       compare: "{{ _params | dict2items | rejectattr('key', 'eq', 'server_id') | items2dict }}"
+
+- name: DNS zones and their records
+  ansible.builtin.include_tasks: seed_zone.yml
+  loop: "{{ ispconfig_api_seed.dns_zones | default([]) }}"
+  loop_control: {loop_var: _zone, label: "{{ _zone.origin }}"}
 
 - name: "Added and differences: seed {{ ispconfig_api_seed.seed }}"
   ansible.builtin.debug:

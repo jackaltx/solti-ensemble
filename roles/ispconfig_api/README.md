@@ -61,9 +61,11 @@ ISPConfig's remote API has a few habits that decide the design (measured 2026-12
     - ansible.builtin.include_role: {name: jackaltx.solti_ensemble.ispconfig_api, tasks_from: logout}
 ```
 
-A seed (YAML) has `seed:` (its name), `clients`, `websites`, `mail_domains`, `mailboxes` and
-`databases`; each item may carry `extra:` (raw API parameters). DNS zones, mail forwards, FTP and
-shell users and cron jobs are not supported yet (the role refuses a seed that has them).
+A seed (YAML) has `seed:` (its name), `clients`, `websites`, `mail_domains`, `mailboxes`,
+`databases` and `dns_zones` (with `records`: A, AAAA, CNAME, MX, NS, TXT; see `tasks/seed_zone.yml`);
+each item may carry `extra:` (raw API parameters). Mail forwards, FTP and shell users and cron jobs
+are not supported yet (the role refuses a seed that has them). A zone gets the panel's defaults,
+DNSSEC included (`dnssec: false` to turn it off); each record added raises the zone's serial.
 Example: solti-builder's ispconfig-server recipe, step 07.
 
 ## Variables

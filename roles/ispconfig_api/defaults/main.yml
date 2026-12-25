@@ -35,6 +35,13 @@ ispconfig_api_function_groups:
   - Sites database functions
   - Sites FTP-User functions
   - Monitor functions
+  - DNS zone functions
+  - DNS a functions
+  - DNS aaaa functions
+  - DNS cname functions
+  - DNS mx functions
+  - DNS ns functions
+  - DNS txt functions
 
 ispconfig_api_server_id: 1          # single-server setup: everything on server 1
 
@@ -66,3 +73,5 @@ ispconfig_api_corrections:
   mail_user: {}
   database: {}
   database_user: {}
+  dns_soa: {}
+  dns_rr: {}

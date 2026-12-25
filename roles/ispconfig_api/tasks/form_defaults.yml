@@ -15,6 +15,13 @@
     - {module: sites, form: database_user}
     - {module: sites, form: database}
     - {module: sites, form: ftp_user}
+    - {module: dns, form: dns_soa}
+    - {module: dns, form: dns_a}
+    - {module: dns, form: dns_aaaa}
+    - {module: dns, form: dns_cname}
+    - {module: dns, form: dns_mx}
+    - {module: dns, form: dns_ns}
+    - {module: dns, form: dns_txt}
   loop_control:
     label: "{{ item.form }}"
   register: ispconfig_api_defaults_run
