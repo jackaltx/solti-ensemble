@@ -1,0 +1,86 @@
+---
+# What rspamd does with a message ClamAV calls a virus (ledger O30). Callable on its own
+# (tasks_from: antivirus). As installed, nothing: local.d/antivirus.conf leaves `action` commented
+# out and CLAM_VIRUS has no score, so a virus is delivered unless other symbols score.
+#   ispconfig_virus_action                  none (installer) | reject: refused in the SMTP session
+#                                           (554), never stored; the sender's server tells the sender
+#   ispconfig_virus_scan_fail_softreject    a failed scan (clamd down, reloading signatures) gets a
+#                                           temporary refusal (4xx): the sender retries, nothing passes
+#                                           unscanned
+# Written as rspamd force_actions rules in local.d/force_actions.conf, a file ISPConfig doesn't
+# ship. local.d/antivirus.conf (the installer's) stays as it is: an override.d/antivirus.conf would
+# replace its whole clamav block (servers included), and an ISPConfig update may rewrite local.d.
+# EICAR (JUST_EICAR, the installer's pattern) is treated as a virus, so the test file proves the path.
+
+- name: Check the antivirus settings
+  ansible.builtin.assert:
+    that:
+      - ispconfig_virus_action in ['none', 'reject']
+      - ispconfig_virus_scan_fail_softreject | type_debug == 'bool'
+    fail_msg: "ispconfig_virus_action: none | reject; ispconfig_virus_scan_fail_softreject: true | false"
+    quiet: true
+
+- name: rspamd force_actions rules for viruses and failed scans
+  ansible.builtin.copy:
+    dest: /etc/rspamd/local.d/force_actions.conf
+    content: |
+      # Managed by Ansible (solti-ensemble ispconfig, tasks/antivirus.yml); ledger O30
+      rules {
+      {% if ispconfig_virus_action == 'reject' %}
+        SOLTI_VIRUS_REJECT {
+          action = "reject";
+          expression = "{{ ispconfig_virus_symbols | join(' | ') }}";
+          message = "Rejected: virus found";
+        }
+      {% endif %}
+      {% if ispconfig_virus_scan_fail_softreject %}
+        SOLTI_VIRUS_SCAN_FAIL {
+          action = "soft reject";
+          expression = "{{ ispconfig_virus_fail_symbols | join(' | ') }}";
+          message = "Try again later: virus scan unavailable";
+          honor_action = ["reject"];
+        }
+      {% endif %}
+      }
+    owner: root
+    group: root
+    mode: "0644"
+  register: ispconfig_antivirus_rules
+  when: ispconfig_virus_action != 'none' or ispconfig_virus_scan_fail_softreject
+
+- name: No force_actions rules (installer behaviour)
+  ansible.builtin.file:
+    path: /etc/rspamd/local.d/force_actions.conf
+    state: absent
+  register: ispconfig_antivirus_rules_absent
+  when: ispconfig_virus_action == 'none' and not ispconfig_virus_scan_fail_softreject
+
+- name: "Check: rspamd accepts its configuration (before the reload)"
+  ansible.builtin.command:
+    argv: [rspamadm, configtest]
+  changed_when: false
+  check_mode: false
+  when: ispconfig_antivirus_rules is changed or ispconfig_antivirus_rules_absent is changed
+
+- name: Reload rspamd
+  ansible.builtin.systemd_service:
+    name: rspamd
+    state: reloaded
+  when: ispconfig_antivirus_rules is changed or ispconfig_antivirus_rules_absent is changed
+
+- name: Read the merged force_actions settings
+  ansible.builtin.command:
+    argv: [rspamadm, configdump, force_actions]
+  register: ispconfig_antivirus_dump
+  changed_when: false
+  check_mode: false
+
+- name: "Check: rspamd has the rules the instance asks for"
+  ansible.builtin.assert:
+    that:
+      - (ispconfig_antivirus_dump.stdout is search('SOLTI_VIRUS_REJECT')) == (ispconfig_virus_action == 'reject')
+      - (ispconfig_antivirus_dump.stdout is search('SOLTI_VIRUS_SCAN_FAIL')) == ispconfig_virus_scan_fail_softreject
+    fail_msg: "{{ ispconfig_antivirus_dump.stdout }}"
+    success_msg: >-
+      virus: {{ ispconfig_virus_action }}; failed scan:
+      {{ 'soft reject' if ispconfig_virus_scan_fail_softreject else 'passes' }}

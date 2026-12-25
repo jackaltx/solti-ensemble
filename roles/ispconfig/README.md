@@ -70,4 +70,19 @@ update.
 pure-ftpd restarts only when a setting changed. Its certificate is `ispserver.pem` (see
 Certificates). Chroot (`ChrootEveryone yes`) and no anonymous logins are the installer's.
 
+## Antivirus action (`tasks_from: antivirus`)
+
+As installed, rspamd does nothing with a virus ClamAV finds: `local.d/antivirus.conf` leaves
+`action` commented out and `CLAM_VIRUS` has no score, so the message is delivered unless other
+symbols score. The instance can ask for more; the rules go in `local.d/force_actions.conf`, a
+file ISPConfig doesn't ship (an `override.d/antivirus.conf` would replace the installer's whole
+`clamav` block, servers included).
+
+| Variable | Default (installer) | Hardened |
+|---|---|---|
+| `ispconfig_virus_action` | `none` | `reject`: refused in the SMTP session (554), never stored; EICAR counts as a virus |
+| `ispconfig_virus_scan_fail_softreject` | `false` | `true`: a failed scan (clamd down or reloading) gets a 4xx, the sender retries |
+
+rspamd reloads only when the file changed; the check reads the merged config back.
+
 Used by solti-builder's `ispconfig-server` recipe (steps 03 and 04).

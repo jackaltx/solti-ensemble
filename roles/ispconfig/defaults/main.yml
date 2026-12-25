@@ -57,4 +57,10 @@ ispconfig_ftp_tls: 1                  # 0 off, 1 optional, 2 logins over TLS onl
 ispconfig_ftp_passive_ports: ""       # e.g. "40110 40210" so a firewall can allow passive data
 ispconfig_ftp_disable_inetd: false    # the FTP package's idle openbsd-inetd
 
+# antivirus.yml — what rspamd does with a virus (installer: nothing; ledger O30)
+ispconfig_virus_action: none                  # none | reject (refused in the SMTP session)
+ispconfig_virus_scan_fail_softreject: false   # a failed scan gets a 4xx (retry), nothing passes unscanned
+ispconfig_virus_symbols: [CLAM_VIRUS, JUST_EICAR]                   # the installer's clamav symbols
+ispconfig_virus_fail_symbols: [CLAM_VIRUS_FAIL, CLAM_PROTOCOL_ERROR]
+
 ispconfig_no_log: "{{ mylab_nolog | default(true) }}"
