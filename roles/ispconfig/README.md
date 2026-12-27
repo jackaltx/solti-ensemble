@@ -107,4 +107,12 @@ LMTP and are not affected. Dovecot restarts only when the file changed.
 rspamd uses it; `false` stops and disables it. The package and PHP's `memcache` extension stay.
 Turn off Telegraf's memcached input with it.
 
+## PHP extensions (`tasks_from: php_extensions`)
+
+ISPConfig 3.4's installer adds `apcu`, `enchant`, `imagick` and `memcache` to the system PHP.
+Neither ISPConfig nor Roundcube needs them (Roundcube only recommends `enchant`, for one
+spell-check engine). `ispconfig_php_disabled_extensions` (default `[]`) lists the ones to turn off
+with `phpdismod` for every SAPI; the packages stay, so `phpenmod` brings one back. PHP-FPM restarts
+only when something changed; the check reads `php -m` and `php-fpm -m`.
+
 Used by solti-builder's `ispconfig-server` recipe (steps 03 and 04).

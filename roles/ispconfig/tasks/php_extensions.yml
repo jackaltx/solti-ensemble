@@ -1,0 +1,61 @@
+---
+# PHP extensions the server doesn't need (ledger O13). Callable on its own
+# (tasks_from: php_extensions). ISPConfig 3.4's installer adds apcu, enchant, imagick and memcache
+# to the system PHP; neither ISPConfig nor Roundcube needs them (Roundcube only recommends enchant,
+# for spell-checking with the enchant engine; its default engine doesn't use it).
+#   ispconfig_php_disabled_extensions   [] (installer) | e.g. [apcu, enchant, imagick, memcache]
+# Turned off with phpdismod for every SAPI of the system PHP; the packages stay installed, so
+# phpenmod turns one back on. Debian's maintainer scripts keep a dismod across package upgrades.
+# Only the system PHP: additional PHP versions (System > Additional PHP Versions) are their own.
+
+- name: System PHP version
+  ansible.builtin.command:
+    argv: [php, -r, 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;']
+  register: _ispconfig_php_ver
+  changed_when: false
+  check_mode: false
+
+- name: Which of the extensions are still on (any SAPI)
+  ansible.builtin.shell: |
+    for s in $(ls /etc/php/{{ _ispconfig_php_ver.stdout }}/ | grep -v mods-available); do
+      phpquery -v {{ _ispconfig_php_ver.stdout }} -s "$s" -m "{{ item }}" >/dev/null 2>&1 && echo "$s"
+    done
+    true
+  loop: "{{ ispconfig_php_disabled_extensions }}"
+  register: _ispconfig_php_on
+  changed_when: false
+  check_mode: false
+
+- name: Turn the extensions off (phpdismod, every SAPI)
+  ansible.builtin.command:
+    argv: [phpdismod, -v, "{{ _ispconfig_php_ver.stdout }}", -s, ALL, "{{ item.item }}"]
+  loop: "{{ _ispconfig_php_on.results | selectattr('stdout', 'truthy') | list }}"
+  loop_control: {label: "{{ item.item }} ({{ item.stdout_lines | join(',') }})"}
+  register: _ispconfig_php_dismod
+
+- name: Restart PHP-FPM (the panel's and Roundcube's PHP)
+  ansible.builtin.systemd_service:
+    name: "php{{ _ispconfig_php_ver.stdout }}-fpm"
+    state: restarted
+  when: _ispconfig_php_dismod is changed
+
+- name: Read the loaded modules (cli, fpm)
+  ansible.builtin.shell: |
+    set -o pipefail
+    echo "cli=$(php -m | tr 'A-Z' 'a-z' | paste -sd' ')"
+    echo "fpm=$(php-fpm{{ _ispconfig_php_ver.stdout }} -m | tr 'A-Z' 'a-z' | paste -sd' ')"
+  args: {executable: /bin/bash}
+  register: _ispconfig_php_mods
+  changed_when: false
+  check_mode: false
+
+- name: "Check: the extensions are off in cli and fpm"
+  ansible.builtin.assert:
+    that:
+      - _loaded | length == 0
+    fail_msg: "still loaded: {{ _loaded }}"
+    success_msg: "PHP {{ _ispconfig_php_ver.stdout }}: off {{ ispconfig_php_disabled_extensions }}"
+    quiet: true
+  vars:
+    _words: "{{ _ispconfig_php_mods.stdout_lines | map('regex_replace', '^[a-z]+=', '') | join(' ') | split(' ') }}"
+    _loaded: "{{ ispconfig_php_disabled_extensions | select('in', _words) | list }}"

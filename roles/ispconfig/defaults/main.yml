@@ -73,4 +73,8 @@ ispconfig_dovecot_custom_files:       # what Dovecot reads now, and what an ISPC
 # memcached.yml — memcached (installer: on; nothing on the server uses it; ledger O39)
 ispconfig_memcached: true
 
+# php_extensions.yml — system PHP extensions to turn off (installer adds apcu, enchant, imagick,
+# memcache; nothing on the server needs them; ledger O13). Packages stay; phpenmod turns one back on.
+ispconfig_php_disabled_extensions: []
+
 ispconfig_no_log: "{{ mylab_nolog | default(true) }}"
