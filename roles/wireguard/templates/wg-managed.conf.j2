@@ -1,0 +1,32 @@
+# Managed by solti wgdb (solti-ensemble wireguard, apply.yml): change the database, not this file.
+# shape: {{ item.shape }}
+[Interface]
+Address = {{ item.address }}
+{% if item.role == 'server' %}
+ListenPort = {{ item.port }}
+{% endif %}
+PrivateKey = {{ _wg_secrets[item.vault_path].private_key }}
+SaveConfig = false
+{% if item.role == 'server' and item.postup == 'nat' %}
+PostUp = sysctl -q -w net.ipv4.ip_forward=1; iptables -t nat -A POSTROUTING -s {{ item.network }} -o {{ item.nat_out }} -j MASQUERADE; iptables -A FORWARD -i %i -j ACCEPT; iptables -A FORWARD -o %i -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+PostDown = iptables -t nat -D POSTROUTING -s {{ item.network }} -o {{ item.nat_out }} -j MASQUERADE; iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+{% endif %}
+{% if item.role == 'server' %}
+{% for p in item.peers %}
+
+[Peer]
+# Name = {{ p.name }} ({{ p.kind }})
+PublicKey = {{ p.public_key }}
+PresharedKey = {{ _wg_secrets[p.vault_path].preshared_key }}
+AllowedIPs = {{ p.allowed_ips | join(', ') }}
+{% endfor %}
+{% else %}
+
+[Peer]
+# Name = {{ item.server_host }}/{{ item.server_iface }}
+PublicKey = {{ item.server_public_key }}
+PresharedKey = {{ _wg_secrets[item.vault_path].preshared_key }}
+Endpoint = {{ item.endpoint }}
+AllowedIPs = {{ item.routes | join(', ') }}
+PersistentKeepalive = {{ item.keepalive }}
+{% endif %}

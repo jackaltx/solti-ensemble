@@ -18,3 +18,17 @@ wireguard_server_tunnel_ip: "{{ wireguard_server_allowed_ips.split('/')[0] }}"
 wireguard_verify_handshake_max_age: 180
 
 wireguard_no_log: "{{ mylab_nolog | default(true) }}"
+
+# ── The WireGuard manager (servers + clients from a database; docs: README "Manager") ──
+# The database (wgdb.py, SQLite) on the controller; keys in Vault (KV v2), never in the database.
+wireguard_db: ""                          # required: path of the SQLite file on the controller
+wireguard_vault_mount: kv
+wireguard_vault_prefix: runtime/wireguard # keys at <prefix>/<host>/<iface>[/peers/<peer>]
+wireguard_vault_url: "{{ lookup('ansible.builtin.env', 'VAULT_ADDR') }}"
+wireguard_vault_token: "{{ lookup('ansible.builtin.env', 'VAULT_TOKEN') }}"
+wireguard_rotate: []                      # slots to rotate: "host/iface/peer" (one peer) or "host/iface" (the server's own key)
+wireguard_prune: true                     # delete Vault keys the database no longer has
+wireguard_dump: true                      # write <db without .sqlite>.sql next to the database (a text copy for git diffs)
+wireguard_package_state: present          # latest = update
+wireguard_mesh_handshake_max_age: 180     # seconds
+wireguard_mesh_wait: 90                   # seconds to wait for handshakes after an apply

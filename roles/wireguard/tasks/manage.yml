@@ -1,0 +1,47 @@
+---
+# The controller side of the manager: make the keys the database asks for (Vault), rotate the ones
+# named in wireguard_rotate, prune keys the database no longer has, write the text dump. Runs once,
+# on the controller. wgdb.py never prints a key.
+- name: Check the manager settings
+  ansible.builtin.assert:
+    that:
+      - wireguard_db | length > 0
+      - wireguard_vault_url | length > 0
+      - wireguard_vault_token | length > 0
+    fail_msg: "wireguard_db must be set; VAULT_ADDR and VAULT_TOKEN in the environment (source ~/.secrets/LabProvision)"
+    quiet: true
+  run_once: true
+
+- name: Keys in Vault (create, rotate, prune)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['python3', '-I', role_path ~ '/files/wgdb.py', '--db', wireguard_db, 'keys',
+          '--mount', wireguard_vault_mount, '--vault-prefix', wireguard_vault_prefix]
+         + (['--rotate'] + wireguard_rotate if wireguard_rotate | length > 0 else [])
+         + (['--prune'] if wireguard_prune | bool else [])
+         + (['--check'] if ansible_check_mode else []) }}
+  environment:
+    VAULT_ADDR: "{{ wireguard_vault_url }}"
+    VAULT_TOKEN: "{{ wireguard_vault_token }}"
+  register: wireguard_keys
+  changed_when: wireguard_keys.stdout is search('^changed:', multiline=True)
+  check_mode: false
+  run_once: true
+  delegate_to: localhost
+  become: false
+
+- name: Text dump of the database (for git diffs)
+  ansible.builtin.command:
+    argv: [python3, -I, "{{ role_path }}/files/wgdb.py", --db, "{{ wireguard_db }}", dump,
+           --out, "{{ wireguard_db | regex_replace('\\.sqlite$', '') }}.sql"]
+  register: _wg_dump
+  changed_when: _wg_dump.stdout is search('^changed:')
+  run_once: true
+  delegate_to: localhost
+  become: false
+  when: wireguard_dump | bool
+
+- name: Keys
+  ansible.builtin.debug:
+    msg: "{{ wireguard_keys.stdout_lines }}"
+  run_once: true

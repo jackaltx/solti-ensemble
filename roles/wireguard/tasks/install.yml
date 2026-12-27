@@ -1,0 +1,27 @@
+---
+# Install or update WireGuard's tools (Debian/Ubuntu, RHEL family; both kernels carry WireGuard).
+#   wireguard_package_state: present | latest
+- name: WireGuard tools (Debian family)
+  ansible.builtin.apt:
+    name: wireguard-tools
+    state: "{{ wireguard_package_state }}"
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+  when: ansible_os_family == 'Debian'
+
+- name: WireGuard tools (RHEL family)
+  ansible.builtin.dnf:
+    name: wireguard-tools
+    state: "{{ wireguard_package_state }}"
+  become: true
+  when: ansible_os_family == 'RedHat'
+
+- name: /etc/wireguard is root only
+  ansible.builtin.file:
+    path: /etc/wireguard
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true

@@ -1,0 +1,74 @@
+---
+# Check the manager's result on this host (run after apply.yml, in the same play):
+#   server interface on: up, its running peers = the database's, every peer whose end we manage
+#                        (and is in this play) has a fresh handshake and answers ping
+#   client interface on: a fresh handshake with the server, the server's tunnel address answers
+#   interface off:       no such link
+# Waits up to wireguard_mesh_wait seconds for handshakes (a new or rotated key takes one keepalive).
+- name: Check each interface
+  ansible.builtin.shell: |
+    set -o pipefail
+    IF={{ item.iface }}
+    if [ "{{ item.enabled }}" != "True" ]; then
+      ip link show "$IF" >/dev/null 2>&1 && echo "$IF state=up-but-off" || echo "$IF state=off ok"
+      exit 0
+    fi
+    ip link show "$IF" >/dev/null 2>&1 || { echo "$IF state=missing"; exit 0; }
+    keys="{{ _wg_expect[item.iface] | map(attribute='key') | join(' ') }}"
+    deadline=$((SECONDS + {{ wireguard_mesh_wait }}))
+    while :; do
+      now=$(date +%s); miss=""
+      for k in $keys; do
+        t=$(wg show "$IF" latest-handshakes | awk -v k="$k" '$1==k {print $2}')
+        { [ -n "$t" ] && [ "$t" -gt 0 ] && [ $((now - t)) -le {{ wireguard_mesh_handshake_max_age }} ]; } || miss="$miss ${k:0:8}…"
+      done
+      [ -z "$miss" ] && break
+      [ $SECONDS -ge $deadline ] && break
+      sleep 5
+    done
+    running=$(wg show "$IF" peers | sort | paste -sd' ')
+    want=$(printf '%s\n' {{ _wg_peers_want[item.iface] | map('quote') | join(' ') }} | sed '/^$/d' | sort | paste -sd' ')
+    [ "$running" = "$want" ] && peers=ok || peers=differ
+    bad_ping=""
+    for a in {{ _wg_expect[item.iface] | map(attribute='ping') | join(' ') }}; do
+      ping -c 2 -W 2 "$a" >/dev/null 2>&1 || bad_ping="$bad_ping $a"
+    done
+    echo "$IF state=on peers=$peers handshake_missing=[${miss# }] ping_failed=[${bad_ping# }]"
+  args: {executable: /bin/bash}
+  vars:
+    _wg_expect: >-
+      {%- set e = {} -%}
+      {%- for c in _wg_confs -%}
+        {%- if c.role == 'server' -%}
+          {%- set l = [] -%}
+          {%- for p in c.peers if p.client_host in ansible_play_hosts -%}
+            {%- set _ = l.append({'key': p.public_key, 'ping': p.address}) -%}
+          {%- endfor -%}
+          {%- set _ = e.update({c.iface: l}) -%}
+        {%- else -%}
+          {%- set _ = e.update({c.iface: [{'key': c.server_public_key, 'ping': c.server_tunnel_ip}]}) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ e }}
+    _wg_peers_want: >-
+      {%- set e = {} -%}
+      {%- for c in _wg_confs -%}
+        {%- set _ = e.update({c.iface: (c.peers | map(attribute='public_key') | list) if c.role == 'server' else [c.server_public_key]}) -%}
+      {%- endfor -%}
+      {{ e }}
+  loop: "{{ _wg_confs }}"
+  loop_control: {label: "{{ item.iface }}"}
+  register: _wg_mesh
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: "Check: interfaces, peers, handshakes, pings"
+  ansible.builtin.assert:
+    that:
+      - _wg_lines | reject('search', 'state=(on peers=ok handshake_missing=\\[\\] ping_failed=\\[\\]|off ok)') | list | length == 0
+    fail_msg: "{{ _wg_lines }}"
+    success_msg: "{{ _wg_lines }}"
+  vars:
+    _wg_lines: "{{ _wg_mesh.results | map(attribute='stdout') | list }}"
+  when: _wg_confs | length > 0
