@@ -85,4 +85,26 @@ file ISPConfig doesn't ship (an `override.d/antivirus.conf` would replace the in
 
 rspamd reloads only when the file changed; the check reads the merged config back.
 
+## Mail protocols (`tasks_from: mail_protocols`)
+
+As installed, Dovecot serves `imap pop3 lmtp sieve`: POP3 on 110/995 and ManageSieve on 4190, on
+every address. The panel turns POP3 off only per mailbox.
+
+| Variable | Default (installer) | Hardened |
+|---|---|---|
+| `ispconfig_dovecot_pop3` | `true` | `false`: IMAP only, 110/995 closed |
+| `ispconfig_managesieve` | `public` | `localhost` (127.0.0.1:4190, for webmail) or `off` |
+
+ISPConfig rewrites `dovecot.conf` on an update, so the settings go where ISPConfig itself keeps
+custom Dovecot settings: `conf.d/99-ispconfig-custom-config.conf` (included last by its template)
+and `server/conf-custom/install/dovecot_custom.conf.master`, which the installer and updater copy
+to that file. With the defaults neither file exists. Delivery and ISPConfig's Sieve filters run at
+LMTP and are not affected. Dovecot restarts only when the file changed.
+
+## memcached (`tasks_from: memcached`)
+
+`ispconfig_memcached: true` (installer: installed and running). Nothing in ISPConfig, Roundcube or
+rspamd uses it; `false` stops and disables it. The package and PHP's `memcache` extension stay.
+Turn off Telegraf's memcached input with it.
+
 Used by solti-builder's `ispconfig-server` recipe (steps 03 and 04).

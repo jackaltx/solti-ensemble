@@ -43,7 +43,11 @@ ispconfig_api_function_groups:
   - DNS ns functions
   - DNS txt functions
 
-ispconfig_api_server_id: 1          # single-server setup: everything on server 1
+ispconfig_api_server_id: 1
+
+# seed: a website's statistics (ledger O38) when the seed doesn't say: awstats (the panel's form
+# default) | goaccess | webalizer | "" (None: ISPConfig's cron writes no statistics for the site)
+ispconfig_api_stats_type: awstats          # single-server setup: everything on server 1
 
 # wait: changes go into ISPConfig's job queue; its cron job (server.sh, every minute) applies them
 ispconfig_api_wait_retries: 30

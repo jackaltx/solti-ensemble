@@ -63,4 +63,14 @@ ispconfig_virus_scan_fail_softreject: false   # a failed scan gets a 4xx (retry)
 ispconfig_virus_symbols: [CLAM_VIRUS, JUST_EICAR]                   # the installer's clamav symbols
 ispconfig_virus_fail_symbols: [CLAM_VIRUS_FAIL, CLAM_PROTOCOL_ERROR]
 
+# mail_protocols.yml — Dovecot protocols (installer: imap pop3 lmtp sieve; ledger O36, O37)
+ispconfig_dovecot_pop3: true          # false: POP3 off, 110/995 closed
+ispconfig_managesieve: public         # public (installer) | localhost (127.0.0.1:4190) | off
+ispconfig_dovecot_custom_files:       # what Dovecot reads now, and what an ISPConfig update copies there
+  - /etc/dovecot/conf.d/99-ispconfig-custom-config.conf
+  - /usr/local/ispconfig/server/conf-custom/install/dovecot_custom.conf.master
+
+# memcached.yml — memcached (installer: on; nothing on the server uses it; ledger O39)
+ispconfig_memcached: true
+
 ispconfig_no_log: "{{ mylab_nolog | default(true) }}"

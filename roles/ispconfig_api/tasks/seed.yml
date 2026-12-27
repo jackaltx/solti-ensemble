@@ -81,6 +81,7 @@
         {{ (ispconfig_api_php_versions[_item.php | default('php-fpm')][_item.php_version]
             if _item.php_version is defined else 0) | string }}
       pm: "{{ _item.pm | default('ondemand') }}"
+      stats_type: "{{ _item.stats_type | default(ispconfig_api_stats_type) }}"
       suexec: "{{ (_item.suexec | default(true)) | ternary('y', 'n') }}"
       ssl: "{{ (_item.ssl | default(false)) | ternary('y', 'n') }}"
       ssl_letsencrypt: "{{ (_item.letsencrypt | default(false)) | ternary('y', 'n') }}"

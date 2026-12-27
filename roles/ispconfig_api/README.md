@@ -71,6 +71,9 @@ role looks its ID up (`server_get_php_versions`) and pins the site to it, so the
 PHP when the system PHP changes; a name the server doesn't offer fails the run. Left out, the site
 gets the server's default PHP (`server_php_id` 0), which follows the system PHP. The panel picks
 the named entry; the API's form default is 0 (solti-builder ledger O28).
+A website's `stats_type` (`awstats`, `goaccess`, `webalizer`, or `""` for None) defaults to
+`ispconfig_api_stats_type` (`awstats`, the panel's default); with None ISPConfig writes no
+statistics for the site (ledger O38).
 Example: solti-builder's ispconfig-server recipe, step 07.
 
 ## Variables

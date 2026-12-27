@@ -1,0 +1,88 @@
+---
+# Which mail protocols Dovecot serves (ledger O36 POP3, O37 ManageSieve). Callable on its own
+# (tasks_from: mail_protocols). As installed: protocols = imap pop3 lmtp sieve, POP3 on 110/995
+# and ManageSieve on 4190, on every address.
+#   ispconfig_dovecot_pop3      true (installer) | false: 110 and 995 closed
+#   ispconfig_managesieve       public (installer) | localhost: 127.0.0.1:4190 only (for Roundcube's
+#                               managesieve plugin, roundcube.yml) | off: no ManageSieve
+# ISPConfig rewrites dovecot.conf on an update. Its template ends with
+#   !include_try conf.d/99-ispconfig-custom-config.conf
+# and the installer/updater copies server/conf-custom/install/dovecot_custom.conf.master to that
+# file (install/lib/installer_base.lib.php, configure_dovecot). So the same text goes into both:
+# the file Dovecot reads now, and the master the next update copies back. Dovecot keeps the last
+# value it reads for a setting, so `protocols` here wins over dovecot.conf's line.
+# Delivery (LMTP) and ISPConfig's Sieve filters (sieve_before/after) are not affected:
+# Sieve runs at delivery, ManageSieve only edits scripts.
+
+- name: Check the mail protocol settings
+  ansible.builtin.assert:
+    that:
+      - ispconfig_dovecot_pop3 | type_debug == 'bool'
+      - ispconfig_managesieve in ['public', 'localhost', 'off']
+    fail_msg: "ispconfig_dovecot_pop3: true | false; ispconfig_managesieve: public | localhost | off"
+    quiet: true
+
+- name: Dovecot override (installer behaviour = no override)
+  ansible.builtin.set_fact:
+    _ispconfig_dovecot_override: "{{ not ispconfig_dovecot_pop3 or ispconfig_managesieve != 'public' }}"
+    _ispconfig_dovecot_protocols: >-
+      {{ (['imap'] + (['pop3'] if ispconfig_dovecot_pop3 else []) + ['lmtp']
+          + (['sieve'] if ispconfig_managesieve != 'off' else [])) | join(' ') }}
+
+- name: Dovecot protocols (the file Dovecot reads, and the master an ISPConfig update copies)
+  ansible.builtin.copy:
+    dest: "{{ item }}"
+    content: |
+      # Managed by Ansible (solti-ensemble ispconfig, tasks/mail_protocols.yml); ledger O36, O37
+      protocols = {{ _ispconfig_dovecot_protocols }}
+      {% if ispconfig_managesieve == 'localhost' %}
+      service managesieve-login {
+        inet_listener sieve {
+          address = 127.0.0.1
+          port = 4190
+        }
+      }
+      {% endif %}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ ispconfig_dovecot_custom_files }}"
+  register: ispconfig_dovecot_custom
+  when: _ispconfig_dovecot_override
+
+- name: No Dovecot override (installer behaviour)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ ispconfig_dovecot_custom_files }}"
+  register: ispconfig_dovecot_custom_absent
+  when: not _ispconfig_dovecot_override
+
+- name: "Check: Dovecot accepts its configuration (before the restart)"
+  ansible.builtin.command:
+    argv: [doveconf, -n]
+  changed_when: false
+  check_mode: false
+  when: ispconfig_dovecot_custom is changed or ispconfig_dovecot_custom_absent is changed
+
+# A restart, not a reload: listeners for a dropped protocol close only on restart.
+- name: Restart Dovecot
+  ansible.builtin.systemd_service:
+    name: dovecot
+    state: restarted
+  when: ispconfig_dovecot_custom is changed or ispconfig_dovecot_custom_absent is changed
+
+- name: Read the protocols Dovecot runs with
+  ansible.builtin.command:
+    argv: [doveconf, -h, protocols]
+  register: ispconfig_dovecot_protocols_now
+  changed_when: false
+  check_mode: false
+
+- name: "Check: Dovecot runs the protocols the instance asks for"
+  ansible.builtin.assert:
+    that:
+      - ispconfig_dovecot_protocols_now.stdout.split() | sort == _ispconfig_dovecot_protocols.split() | sort
+    fail_msg: "doveconf protocols: {{ ispconfig_dovecot_protocols_now.stdout }}, want {{ _ispconfig_dovecot_protocols }}"
+    success_msg: "dovecot protocols: {{ ispconfig_dovecot_protocols_now.stdout }}; managesieve {{ ispconfig_managesieve }}"
+    quiet: true

@@ -1,0 +1,38 @@
+---
+# memcached (ledger O39). Callable on its own (tasks_from: memcached). The installer installs and
+# starts memcached on 127.0.0.1:11211. Neither ISPConfig, Roundcube nor rspamd uses it (rspamd
+# uses Redis; measured on fleur 2026-12-25: 0 gets/sets, only Telegraf polling).
+#   ispconfig_memcached   true (installer) | false: stopped and disabled
+# The package stays installed (out-of-box), and so does PHP's memcache extension (O13): with no
+# server it does nothing. Turn off Telegraf's memcached input with it (influxdb_memcache: false).
+
+- name: Check the memcached setting
+  ansible.builtin.assert:
+    that: ispconfig_memcached | type_debug == 'bool'
+    fail_msg: "ispconfig_memcached: true | false"
+    quiet: true
+
+- name: memcached on or off
+  ansible.builtin.systemd_service:
+    name: memcached
+    state: "{{ ispconfig_memcached | ternary('started', 'stopped') }}"
+    enabled: "{{ ispconfig_memcached }}"
+
+- name: Read memcached's state
+  ansible.builtin.shell: |
+    echo "active=$(systemctl is-active memcached || true)"
+    echo "enabled=$(systemctl is-enabled memcached 2>/dev/null || true)"
+    echo "listen=$(ss -Htln '( sport = :11211 )' | wc -l)"
+  register: ispconfig_memcached_now
+  changed_when: false
+  check_mode: false
+
+- name: "Check: memcached is as the instance asks"
+  ansible.builtin.assert:
+    that: >-
+      ispconfig_memcached_now.stdout_lines[:2] == ['active=active', 'enabled=enabled']
+      if ispconfig_memcached else
+      ispconfig_memcached_now.stdout_lines == ['active=inactive', 'enabled=disabled', 'listen=0']
+    fail_msg: "{{ ispconfig_memcached_now.stdout_lines }}"
+    success_msg: "memcached {{ ispconfig_memcached | ternary('on', 'off') }}"
+    quiet: true
