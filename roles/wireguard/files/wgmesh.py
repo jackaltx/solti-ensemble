@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""wgmesh — the WireGuard manager's controller step (no database; the layout is inventory).
+
+Reads, as JSON on stdin, every inventory host's `wireguard_interfaces` (collected by manage.yml):
+
+  {"interfaces": {HOST: [IFACE, ...], ...},   # only hosts that declare interfaces
+   "inventory": [HOST, ...],                  # every inventory host (peer `host:` must be one)
+   "scope": [HOST, ...],                      # the play's hosts: prune only under these
+   "mount": "kv", "prefix": "runtime/wireguard",
+   "rotate": ["HOST/IFACE" | "HOST/IFACE/PEER", ...], "prune": true, "check": false}
+
+checks the layout, makes the keys it needs in Vault (VAULT_ADDR, VAULT_TOKEN), rotates the slots
+named, prunes Vault entries the layout no longer has (under the scope hosts only), and prints JSON:
+
+  {"changes": [...], "servers": {HOST: [...]}, "clients": {HOST: [...]}}
+
+with public keys and Vault paths, never a private or preshared key. Errors exit 1.
+
+Vault layout (KV v2; every write is a new version, so Vault's metadata is the key history):
+  <prefix>/<host>/<iface>              {private_key}                  the server's key
+  <prefix>/<host>/<iface>/peers/<peer> {preshared_key[, private_key]} private_key when we hold
+                                        the peer's end (a managed host, or no public_key given)
+"""
+import ipaddress
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+IFACE_KEYS = {"name", "address", "port", "endpoint", "enabled", "postup", "nat_out", "peers"}
+PEER_KEYS = {"name", "address", "kind", "allowed", "host", "client_iface", "routes", "keepalive",
+             "enabled", "public_key"}
+
+
+def die(msg):
+    print(f"error: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def truthy(v, where):
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str) and v.lower() in ("true", "yes", "on", "1", "false", "no", "off", "0"):
+        return v.lower() in ("true", "yes", "on", "1")
+    die(f"{where}: not true/false: {v!r}")
+
+
+def nets(v, where):
+    out = []
+    for c in ([v] if isinstance(v, str) else (v or [])):
+        try:
+            out.append(str(ipaddress.ip_network(str(c), strict=False)))
+        except ValueError:
+            die(f"{where}: not a network: {c}")
+    return out
+
+
+def layout(req, prefix):
+    """The inventory's interfaces → servers and clients (public keys filled in later)."""
+    inventory = set(req.get("inventory", []))
+    servers, clients = {}, {}
+    for host in sorted(req["interfaces"]):
+        seen = set()
+        for i in req["interfaces"][host] or []:
+            w = f"{host}: wireguard_interfaces"
+            if not isinstance(i, dict) or "name" not in i:
+                die(f"{w}: each entry needs a name")
+            w = f"{host}/{i['name']}"
+            if set(i) - IFACE_KEYS:
+                die(f"{w}: unknown keys {sorted(set(i) - IFACE_KEYS)}")
+            for k in ("address", "port", "endpoint"):
+                if k not in i:
+                    die(f"{w}: {k} is required")
+            if i["name"] in seen:
+                die(f"{w}: declared twice")
+            seen.add(i["name"])
+            if len(i["name"]) > 15:
+                die(f"{w}: an interface name is at most 15 characters")
+            try:
+                addr = ipaddress.ip_interface(i["address"])
+            except ValueError:
+                die(f"{w}: not an address with prefix: {i['address']}")
+            net = addr.network
+            if net.prefixlen == net.max_prefixlen:
+                die(f"{w}: the address needs the tunnel's prefix (e.g. 10.10.0.1/24)")
+            postup = i.get("postup", "none")
+            if postup not in ("none", "nat"):
+                die(f"{w}: postup is none | nat")
+            if postup == "nat" and not i.get("nat_out"):
+                die(f"{w}: postup nat needs nat_out")
+            enabled = truthy(i.get("enabled", True), f"{w}: enabled")
+            base = f"{prefix}/{host}/{i['name']}"
+            peers, names, used = [], set(), {str(addr.ip)}
+            for p in i.get("peers") or []:
+                if not isinstance(p, dict) or "name" not in p or "address" not in p:
+                    die(f"{w}: each peer needs a name and an address")
+                pw = f"{w}/{p['name']}"
+                if set(p) - PEER_KEYS:
+                    die(f"{pw}: unknown keys {sorted(set(p) - PEER_KEYS)}")
+                if p["name"] in names:
+                    die(f"{pw}: declared twice")
+                names.add(p["name"])
+                try:
+                    pa = ipaddress.ip_address(p["address"])
+                except ValueError:
+                    die(f"{pw}: not an address: {p['address']} (no prefix)")
+                if pa not in net:
+                    die(f"{pw}: {pa} is not in {net}")
+                if str(pa) in used:
+                    die(f"{pw}: {pa} is already used on {w}")
+                used.add(str(pa))
+                kind = p.get("kind", "host")
+                if kind not in ("host", "site", "road"):
+                    die(f"{pw}: kind is host | site | road")
+                chost = p.get("host", "")
+                if chost and inventory and chost not in inventory:
+                    die(f"{pw}: host {chost} is not in the inventory")
+                if chost and p.get("public_key"):
+                    die(f"{pw}: give host (we manage its end) or public_key (we don't), not both")
+                ciface = p.get("client_iface", "wg0")
+                if len(ciface) > 15:
+                    die(f"{pw}: client_iface is at most 15 characters")
+                p_on = truthy(p.get("enabled", True), f"{pw}: enabled")
+                keepalive = int(p.get("keepalive", 25))
+                vault_path = f"{base}/peers/{p['name']}"
+                peer = {"name": p["name"], "kind": kind, "address": str(pa),
+                        "allowed_ips": [f"{pa}/{net.max_prefixlen}"] + nets(p.get("allowed"), f"{pw}: allowed"),
+                        "keepalive": keepalive, "enabled": p_on, "client_host": chost,
+                        "given_public_key": p.get("public_key", ""), "public_key": p.get("public_key", ""),
+                        "vault_path": vault_path}
+                peers.append(peer)
+                if chost:
+                    clients.setdefault(chost, []).append({
+                        "iface": ciface, "server_host": host, "server_iface": i["name"], "peer": p["name"],
+                        "address": f"{pa}/{net.prefixlen}",
+                        "routes": nets(p.get("routes"), f"{pw}: routes") or [str(net)],
+                        "endpoint": i["endpoint"], "server_public_key": "", "server_tunnel_ip": str(addr.ip),
+                        "keepalive": keepalive, "enabled": p_on and enabled, "public_key": "",
+                        "vault_path": vault_path})
+            servers.setdefault(host, []).append({
+                "iface": i["name"], "address": str(addr), "network": str(net), "port": int(i["port"]),
+                "endpoint": i["endpoint"], "enabled": enabled, "postup": postup,
+                "nat_out": i.get("nat_out", ""), "public_key": "", "vault_path": base, "peers": peers})
+    return servers, clients
+
+
+class Vault:
+    def __init__(self, mount):
+        self.addr = os.environ.get("VAULT_ADDR", "").rstrip("/")
+        self.token = os.environ.get("VAULT_TOKEN", "")
+        if not self.addr or not self.token:
+            die("VAULT_ADDR and VAULT_TOKEN must be set (source ~/.secrets/LabProvision)")
+        self.mount = mount
+
+    def _req(self, method, path, body=None):
+        req = urllib.request.Request(f"{self.addr}/v1/{self.mount}/{path}", method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"X-Vault-Token": self.token, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                raw = r.read()
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            die(f"Vault {method} {self.mount}/{path}: HTTP {e.code}")
+        except urllib.error.URLError as e:
+            die(f"Vault {self.addr}: {e.reason}")
+
+    def get(self, path):
+        r = self._req("GET", f"data/{path}")
+        return ((r or {}).get("data") or {}).get("data") or {}
+
+    def put(self, path, data):
+        self._req("POST", f"data/{path}", {"data": data})
+
+    def list(self, path):
+        r = self._req("LIST", f"metadata/{path}")
+        return ((r or {}).get("data") or {}).get("keys", [])
+
+    def delete(self, path):
+        self._req("DELETE", f"metadata/{path}")
+
+
+def wg(*args, stdin=None):
+    try:
+        return subprocess.run(["wg", *args], input=stdin, capture_output=True, text=True, check=True).stdout.strip()
+    except FileNotFoundError:
+        die("wg not found on the controller (install wireguard-tools)")
+
+
+def pubkey(priv):
+    return wg("pubkey", stdin=priv + "\n")
+
+
+def keys(req, servers, clients):
+    vault = Vault(req.get("mount", "kv"))
+    prefix, check = req.get("prefix", "runtime/wireguard"), bool(req.get("check"))
+    rotate = set(req.get("rotate") or [])
+    known, changes = set(), []
+
+    for host, ifaces in servers.items():
+        for i in ifaces:
+            slot = f"{host}/{i['iface']}"
+            known.add(slot)
+            have = vault.get(i["vault_path"])
+            if slot in rotate or not have.get("private_key"):
+                changes.append(f"{slot} {'rotated' if slot in rotate else 'created'}")
+                if not check:
+                    have = {"private_key": wg("genkey")}
+                    vault.put(i["vault_path"], have)
+            i["public_key"] = pubkey(have["private_key"]) if have.get("private_key") else ""
+            for p in i["peers"]:
+                pslot = f"{slot}/{p['name']}"
+                known.add(pslot)
+                have = vault.get(p["vault_path"])
+                own = not p.pop("given_public_key")      # we hold this peer's private key
+                if pslot in rotate or not have.get("preshared_key") or (own and not have.get("private_key")):
+                    changes.append(f"{pslot} {'rotated' if pslot in rotate else 'created'}")
+                    if not check:
+                        new = {"preshared_key": wg("genpsk")}
+                        if own:
+                            new["private_key"] = wg("genkey")
+                        vault.put(p["vault_path"], new)
+                        have = new
+                if own:     # empty only under --check when the key isn't made yet
+                    p["public_key"] = pubkey(have["private_key"]) if have.get("private_key") else ""
+
+    # client ends: the server's public key and the peer's own, from the server side
+    by_path = {i["vault_path"]: i for ifs in servers.values() for i in ifs}
+    for cl in clients.values():
+        for c in cl:
+            srv = by_path[c["vault_path"].rsplit("/peers/", 1)[0]]
+            c["server_public_key"] = srv["public_key"]
+            c["public_key"] = next(p["public_key"] for p in srv["peers"] if p["name"] == c["peer"])
+
+    if req.get("prune"):
+        # only under the play's hosts: a host missing from this inventory keeps its keys
+        for h in [x.rstrip("/") for x in vault.list(prefix) if x.endswith("/")]:
+            if h not in set(req.get("scope", [])):
+                continue
+            for f in vault.list(f"{prefix}/{h}"):
+                if f.endswith("/"):        # an interface's peers
+                    for pn in vault.list(f"{prefix}/{h}/{f}peers"):
+                        pslot = f"{h}/{f.rstrip('/')}/{pn.rstrip('/')}"
+                        if pslot not in known:
+                            changes.append(f"{pslot} pruned from Vault")
+                            if not check:
+                                vault.delete(f"{prefix}/{h}/{f}peers/{pn.rstrip('/')}")
+                elif f"{h}/{f}" not in known:
+                    changes.append(f"{h}/{f} pruned from Vault")
+                    if not check:
+                        vault.delete(f"{prefix}/{h}/{f}")
+
+    bad = rotate - known
+    if bad:
+        die(f"rotate: no such slot {sorted(bad)} (HOST/IFACE or HOST/IFACE/PEER)")
+    return changes
+
+
+def main():
+    try:
+        req = json.load(sys.stdin)
+    except json.JSONDecodeError as e:
+        die(f"stdin is not JSON: {e}")
+    if not isinstance(req.get("interfaces"), dict):
+        die("stdin needs 'interfaces': {host: [...]}")
+    servers, clients = layout(req, req.get("prefix", "runtime/wireguard"))
+    for host, cl in clients.items():
+        names = [c["iface"] for c in cl] + [s["iface"] for s in servers.get(host, [])]
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            die(f"{host}: two interfaces named {dup} (set client_iface on the peer)")
+    changes = keys(req, servers, clients)
+    print(json.dumps({"changes": changes, "servers": servers, "clients": clients}, indent=1))
+
+
+if __name__ == "__main__":
+    main()

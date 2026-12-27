@@ -6,35 +6,64 @@ An Ansible role for managing Wireguard VPN client installation and configuration
 The role has two modes. The original **client mode** (`main.yml`: one client to one hub, from
 variables) is unchanged. The **manager** (below) runs servers and clients from a database.
 
-## Manager: servers and clients from a database
+## Manager: servers and clients from inventory
 
-The controller keeps a SQLite database (`files/wgdb.py`): the interfaces each host runs (several
-per host; an interface can be off), their peers (hosts, sites with networks behind them, road
-peers), and public keys. Private and preshared keys live in Vault (KV v2), at
-`<wireguard_vault_prefix>/<host>/<iface>` and `.../<iface>/peers/<peer>`, and are never printed.
+The layout is inventory. Each server host lists the interfaces it runs (`wireguard_interfaces`:
+several per host; an interface can be off) and their peers: hosts, sites with networks behind
+them, road peers. A config is made only where the layout asks for one. A peer with `host:` is an
+inventory host whose end we manage: its client config is derived from the peer entry, so the
+client host needs no vars of its own. Keys live in Vault (KV v2), never in inventory:
+`<wireguard_vault_prefix>/<host>/<iface>` (the server's private key) and
+`.../<iface>/peers/<peer>` (the preshared key, plus the peer's private key when we hold its end).
+Every key write is a new Vault version, so Vault's metadata is the key history.
+
+```yaml
+# host_vars of srv (or an inventory file)
+wireguard_interfaces:
+  - name: wg0
+    address: 10.10.0.1/24
+    port: 51820
+    endpoint: srv.example.org:51820
+    peers:
+      - {name: laptop, address: 10.10.0.2, host: laptop}       # we manage the laptop's end
+      - {name: phone, address: 10.10.0.3, kind: road}          # no public_key: its key pair is made, in Vault
+  - name: wg1
+    address: 10.10.100.1/24
+    port: 51821
+    endpoint: srv.example.org:51821
+    enabled: false
+    peers:
+      - {name: office, address: 10.10.100.2, kind: site, allowed: [192.0.2.0/24], public_key: "<its key>"}
+```
 
 ```bash
-W="python3 -I roles/wireguard/files/wgdb.py --db wg.sqlite"
-$W init
-$W iface add srv wg0 --address 10.10.0.1/24 --port 51820 --endpoint srv.example.org:51820
-$W iface add srv wg1 --address 10.10.100.1/24 --port 51821 --endpoint srv.example.org:51821 --disabled
-$W peer add srv wg0 laptop --client-host laptop          # we manage the laptop's end too
-$W peer add srv wg1 office --kind site --allowed 192.0.2.0/24 --public-key <its key>
-$W list
-ansible-playbook jackaltx.solti_ensemble.wireguard_manager -e wireguard_db=$PWD/wg.sqlite
+ansible-playbook jackaltx.solti_ensemble.wireguard_manager -i <inventory> -e wireguard_hosts=srv,laptop
 ```
+
+Interface keys: `name`, `address` (with the tunnel's prefix), `port`, `endpoint`, `enabled`
+(default true), `postup` (`none` | `nat`, with `nat_out`). Peer keys: `name`, `address` (no prefix,
+inside the interface's network), `kind` (`host` | `site` | `road`), `allowed` (networks behind the
+peer), `host` (we manage its end) with `client_iface` (default `wg0`) and `routes` (default the
+interface's network), or `public_key` (we don't manage its end), `keepalive` (25), `enabled`.
+Unknown keys, a peer address outside the network or used twice, an unknown `host` and two
+interfaces of the same name on one host fail the run before anything changes.
 
 | Task file | Runs on | Does |
 |---|---|---|
 | `install.yml` | hosts | `wireguard-tools` on Debian and RHEL (`wireguard_package_state: latest` to update); `/etc/wireguard` 0700 |
-| `manage.yml` | controller | `wgdb.py keys`: makes missing keys in Vault, rotates `wireguard_rotate`, prunes keys the database no longer has (`wireguard_prune`), records public keys; writes the text dump `wg.sql` |
-| `apply.yml` | hosts | each interface the database gives the host (server or client end), 0600; a running interface gets `wg syncconf` (no drop) unless its shape changed (address, port, routes, PostUp profile), then a restart; an interface that is off is stopped and disabled; a managed config the database dropped is stopped and removed |
-| `mesh_verify.yml` | hosts | each interface on: up, running peers = the database's, a fresh handshake and a ping for every peer whose end is in the play; each interface off: no link |
+| `manage.yml` | controller | collects every host's `wireguard_interfaces`; `files/wgmesh.py` checks the layout, makes missing keys in Vault, rotates `wireguard_rotate`, prunes keys the layout dropped (`wireguard_prune`, under the play's hosts only), and returns the layout with public keys (`wireguard_layout`) |
+| `apply.yml` | hosts | each interface the layout gives the host (server or client end), 0600; a running interface gets `wg syncconf` (no drop) unless its shape changed (address, port, routes, PostUp profile), then a restart; an interface that is off is stopped and disabled; a managed config the layout dropped is stopped and removed |
+| `mesh_verify.yml` | hosts | each interface on: up, running peers = the layout's, a fresh handshake and a ping for every peer whose end is in the play; each interface off: no link |
 
 Rotating: `-e '{"wireguard_rotate": ["srv/wg0/laptop"]}'` (one peer: new key pair and preshared
-key, both ends updated). `srv/wg0` rotates the server's own key, which every client of that
-interface must follow in the same run. Optional NAT for an interface: `wgdb.py iface set ... --postup
-nat --nat-out eth0` (MASQUERADE + FORWARD; off by default; not yet tested).
+key, both ends updated in the run). For a peer we don't manage (a phone, a UDR), the new preshared
+key must be pasted into the device from Vault. `srv/wg0` rotates the server's own key, which every
+client of that interface must follow. Optional NAT for an interface: `postup: nat` with
+`nat_out: eth0` (MASQUERADE + FORWARD; off by default; not yet tested).
+
+Removing a peer from the layout removes its Vault keys and, when its host is in the play, its
+client config. A host dropped from the inventory altogether keeps its Vault keys (prune only looks
+under the play's hosts).
 
 Tested (level 2) by solti-builder's `recipes/ispconfig-server/tests/wireguard.yml`: two servers on
 one host, a client, rotate, remove, re-add, an interface on and off, rerun `changed=0`, `--check`.

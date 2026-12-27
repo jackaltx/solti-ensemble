@@ -1,6 +1,6 @@
 ---
 # Check the manager's result on this host (run after apply.yml, in the same play):
-#   server interface on: up, its running peers = the database's, every peer whose end we manage
+#   server interface on: up, its running peers = the layout's, every peer whose end we manage
 #                        (and is in this play) has a fresh handshake and answers ping
 #   client interface on: a fresh handshake with the server, the server's tunnel address answers
 #   interface off:       no such link

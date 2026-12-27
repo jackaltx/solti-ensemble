@@ -1,28 +1,17 @@
 ---
-# The host side of the manager: this host's WireGuard interfaces, as the database says (servers it
-# runs, and client ends of peers it is). Run on every host the database names, and on any host that
-# used to be named (its managed configs are removed).
+# The host side of the manager: this host's WireGuard interfaces, as the inventory layout says
+# (manage.yml ran first: wireguard_layout). Servers it runs, and client ends of peers it is. Run on
+# every host the layout names, and on any host that used to be named (its managed configs go).
 #   - a config changed on a running interface: `wg syncconf` (no tunnel drop) when only keys or
 #     peers changed; a restart when the shape changed (address, port, routes, PostUp profile)
 #   - an interface that is off: config written, service stopped and disabled
-#   - a managed config the database no longer has: service stopped, file removed
+#   - a managed config the layout no longer has: service stopped, file removed
 # Keys come from Vault (manage.yml made them); configs are 0600 in /etc/wireguard (0700).
-- name: Read the database (export)
-  ansible.builtin.command:
-    argv: [python3, -I, "{{ role_path }}/files/wgdb.py", --db, "{{ wireguard_db }}", export,
-           --vault-prefix, "{{ wireguard_vault_prefix }}"]
-  register: _wg_export_raw
-  changed_when: false
-  check_mode: false
-  run_once: true
-  delegate_to: localhost
-  become: false
-
 - name: This host's interfaces
   ansible.builtin.set_fact:
     _wg_confs: >-
       {%- set out = [] -%}
-      {%- set ex = _wg_export_raw.stdout | from_json -%}
+      {%- set ex = wireguard_layout -%}
       {%- for s in ex.servers[inventory_hostname] | default([]) -%}
         {%- set peers = s.peers | selectattr('enabled') | selectattr('public_key') | list -%}
         {%- set sites = [] -%}
@@ -41,6 +30,16 @@
     that: _wg_confs | map(attribute='iface') | unique | length == _wg_confs | length
     fail_msg: "two interfaces named alike on {{ inventory_hostname }}: {{ _wg_confs | map(attribute='iface') | list }}"
     quiet: true
+
+- name: "Check: every key is made (under --check a new interface or peer has none yet)"
+  ansible.builtin.assert:
+    that: _wg_nokey | length == 0
+    fail_msg: "no key yet for {{ _wg_nokey }}: run without --check first"
+    quiet: true
+  vars:
+    _wg_nokey: >-
+      {{ (_wg_confs | selectattr('role', 'eq', 'server') | rejectattr('public_key') | map(attribute='iface') | list)
+         + (_wg_confs | selectattr('role', 'eq', 'client') | rejectattr('server_public_key') | map(attribute='iface') | list) }}
 
 - name: Install WireGuard
   ansible.builtin.include_tasks: install.yml
@@ -105,13 +104,13 @@
   become: true
 
 - name: Managed configs on the host
-  ansible.builtin.shell: grep -l '^# Managed by solti wgdb' /etc/wireguard/*.conf 2>/dev/null | xargs -r -n1 basename | sed 's/\.conf$//' || true
+  ansible.builtin.shell: grep -lE '^# Managed by solti (wgdb|wireguard)' /etc/wireguard/*.conf 2>/dev/null | xargs -r -n1 basename | sed 's/\.conf$//' || true
   register: _wg_managed
   changed_when: false
   check_mode: false
   become: true
 
-- name: Stop interfaces the database no longer has
+- name: Stop interfaces the layout no longer has
   ansible.builtin.systemd_service:
     name: "wg-quick@{{ item }}"
     state: stopped

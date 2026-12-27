@@ -1,22 +1,19 @@
 ---
-# The WireGuard manager: apply the database (wgdb.py) to the hosts it names.
-#   ansible-playbook jackaltx.solti_ensemble.wireguard_manager -e wireguard_db=<file.sqlite> \
+# The WireGuard manager: apply the inventory's WireGuard layout (wireguard_interfaces on each
+# server host) to the hosts it names.
+#   ansible-playbook jackaltx.solti_ensemble.wireguard_manager -i <inventory> \
 #     [-e wireguard_hosts=<pattern>] [-e '{"wireguard_rotate": ["host/iface/peer"]}'] [--check]
 # Needs VAULT_ADDR and VAULT_TOKEN in the environment (keys live in Vault).
-# wireguard_hosts: every host the database names, plus any host that used to be named (its
-# managed configs are removed). Default: all.
-- name: "WireGuard manager: keys (on the controller)"
+# wireguard_hosts: every host the layout names (servers and the client hosts of their peers), plus
+# any host that used to be named (its managed configs are removed). Default: all.
+- name: WireGuard manager
   hosts: "{{ wireguard_hosts | default('all') }}"
-  gather_facts: false
   tasks:
-    - name: Keys, rotation, prune, dump
+    - name: Layout and keys (on the controller)
       ansible.builtin.include_role:
         name: jackaltx.solti_ensemble.wireguard
         tasks_from: manage
 
-- name: "WireGuard manager: interfaces (on the hosts)"
-  hosts: "{{ wireguard_hosts | default('all') }}"
-  tasks:
     - name: Configs and services
       ansible.builtin.include_role:
         name: jackaltx.solti_ensemble.wireguard
