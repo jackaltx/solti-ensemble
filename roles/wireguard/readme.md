@@ -47,6 +47,19 @@ inside the interface's network), `kind` (`host` | `site` | `road`), `allowed` (n
 peer), `host` (we manage its end) with `client_iface` (default `wg0`) and `routes` (default the
 interface's network), or `public_key` (we don't manage its end), `keepalive` (25), `enabled`,
 `psk` (`own` | `shared` | `none`; default from the interface's `psk`).
+
+`managed_client` (default: true when no `public_key` is given):
+
+| | `managed_client: true` | `managed_client: false` (an independent end: a UniFi gateway, a phone) |
+|---|---|---|
+| private key | made here, in Vault | the device's; `public_key` required |
+| its own preshared key | made here | set in Vault by the operator (the device's value); missing → the run stops, naming the path |
+| a shared preshared key it uses | made here when missing | set by the operator; missing → the run stops |
+| `host:` | optional: with it, Ansible writes the client end; without it, the end is installed by hand from Vault (the run notes it) | not allowed |
+
+A rotation that breaks an end without `host:` (the peer itself, a shared preshared key it uses,
+or the server's own key) is refused unless `-e wireguard_rotate_force=true`; the run then lists
+the ends to update by hand.
 Unknown keys, a peer address outside the network or used twice, an unknown `host` and two
 interfaces of the same name on one host fail the run before anything changes.
 

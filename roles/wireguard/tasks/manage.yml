@@ -31,6 +31,7 @@
       mount: "{{ wireguard_vault_mount }}"
       prefix: "{{ wireguard_vault_prefix }}"
       rotate: "{{ wireguard_rotate }}"
+      force_rotate: "{{ wireguard_rotate_force | bool }}"
       prune: "{{ wireguard_prune | bool }}"
       check: "{{ ansible_check_mode }}"
   environment:
@@ -49,5 +50,5 @@
 
 - name: Keys
   ansible.builtin.debug:
-    msg: "{{ wireguard_layout.changes | default(['ok: keys'], true) }}"
+    msg: "{{ (wireguard_layout.changes | default(['ok: keys'], true)) + wireguard_layout.notes }}"
   run_once: true
