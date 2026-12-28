@@ -62,14 +62,37 @@
        | select | unique | list }}
   no_log: "{{ wireguard_no_log }}"
 
-- name: Shapes of the configs on the host now
-  ansible.builtin.shell: grep -h '^# shape:' /etc/wireguard/{{ item.iface }}.conf 2>/dev/null | cut -d' ' -f3 || true
+- name: Shapes of the configs on the host now (no key is read out)
+  ansible.builtin.script:
+    cmd: "wgshape.py /etc/wireguard/{{ item.iface }}.conf"
+    executable: python3
   loop: "{{ _wg_confs }}"
   loop_control: {label: "{{ item.iface }}"}
-  register: _wg_old_shape
+  register: _wg_old_shape_raw
   changed_when: false
   check_mode: false
   become: true
+
+# A managed config carries its shape line. A hand-made one (first apply after an import) has
+# none: its shape is worked out from its fields the same way, so an unchanged tunnel is synced,
+# not restarted (a restart drops every peer for a moment).
+- name: The old shape of each config
+  ansible.builtin.set_fact:
+    _wg_old_shape: >-
+      {%- set d = {} -%}
+      {%- for r in _wg_old_shape_raw.results -%}
+        {%- set o = r.stdout | from_json -%}
+        {%- set f = o.fields | default(none) -%}
+        {%- if o.shape is defined -%}{%- set s = o.shape -%}
+        {%- elif f is none -%}{%- set s = '' -%}
+        {%- elif r.item.role == 'server' -%}
+          {%- set s = [f.address, f.port, f.postup, f.nat_out, f.sites] | to_json | hash('sha1') -%}
+        {%- else -%}
+          {%- set s = [f.address, f.routes] | to_json | hash('sha1') -%}
+        {%- endif -%}
+        {%- set _ = d.update({r.item.iface: s}) -%}
+      {%- endfor -%}
+      {{ d }}
 
 - name: WireGuard configs
   ansible.builtin.template:
@@ -87,17 +110,18 @@
 - name: Apply a changed config to a running interface (syncconf, or restart when the shape changed)
   ansible.builtin.shell: |
     set -o pipefail
-    if systemctl -q is-active wg-quick@{{ item.0.iface }} && [ "{{ item.1.stdout }}" = "{{ item.0.shape }}" ]; then
-      wg syncconf {{ item.0.iface }} <(wg-quick strip {{ item.0.iface }}) && echo synced
+    if systemctl -q is-active wg-quick@{{ item.iface }} && [ "{{ _wg_old_shape[item.iface] }}" = "{{ item.shape }}" ]; then
+      wg syncconf {{ item.iface }} <(wg-quick strip {{ item.iface }}) && echo synced
     else
-      systemctl restart wg-quick@{{ item.0.iface }} && echo restarted
+      systemctl restart wg-quick@{{ item.iface }} && echo restarted
     fi
   args: {executable: /bin/bash}
-  loop: "{{ _wg_confs | zip(_wg_old_shape.results) | list }}"
-  loop_control: {label: "{{ item.0.iface }}"}
+  loop: "{{ _wg_confs }}"
+  loop_control: {label: "{{ item.iface }}"}
   when:
-    - item.0.enabled
-    - (_wg_files.results | selectattr('item.iface', 'eq', item.0.iface) | first) is changed
+    - item.enabled
+    - (_wg_files.results | selectattr('item.iface', 'eq', item.iface) | first) is changed
+  register: _wg_applied     # stdout "synced" or "restarted" per interface (tests read it)
   become: true
 
 - name: Interfaces on start at boot, off ones stopped

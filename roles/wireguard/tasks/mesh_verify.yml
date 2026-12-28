@@ -1,8 +1,9 @@
 ---
 # Check the manager's result on this host (run after apply.yml, in the same play):
 #   server interface on: up, its running peers = the layout's, every peer whose end we manage
-#                        (and is in this play) has a fresh handshake and answers ping
-#   client interface on: a fresh handshake with the server, the server's tunnel address answers
+#                        (and is in this play) has a fresh handshake (wg show)
+#   client interface on: a fresh handshake with the server
+#   ping: reported (no_pong=[...]); required only with wireguard_mesh_ping_required
 #   interface off:       no such link
 # Waits up to wireguard_mesh_wait seconds for handshakes (a new or rotated key takes one keepalive).
 - name: Check each interface
@@ -29,11 +30,21 @@
     running=$(wg show "$IF" peers | sort | paste -sd' ')
     want=$(printf '%s\n' {{ _wg_peers_want[item.iface] | map('quote') | join(' ') }} | sed '/^$/d' | sort | paste -sd' ')
     [ "$running" = "$want" ] && peers=ok || peers=differ
-    bad_ping=""
+    # ping is a report, not the test (not every machine answers ping): the test is wg show.
+    # With wireguard_mesh_ping_required it is retried until the deadline and fails the check
+    # (after the other end restarts, its old handshake looks fresh but the session is gone
+    # until the next handshake, a few seconds).
+    pings=""; nopong=""
     for a in {{ _wg_expect[item.iface] | map(attribute='ping') | join(' ') }}; do
-      ping -c 2 -W 2 "$a" >/dev/null 2>&1 || bad_ping="$bad_ping $a"
+      until ping -c 2 -W 2 "$a" >/dev/null 2>&1; do
+        if [ "{{ wireguard_mesh_ping_required | bool }}" != "True" ] || [ $SECONDS -ge $deadline ]; then
+          nopong="$nopong $a"; break
+        fi
+        sleep 3
+      done
     done
-    echo "$IF state=on peers=$peers handshake_missing=[${miss# }] ping_failed=[${bad_ping# }]"
+    [ "{{ wireguard_mesh_ping_required | bool }}" = "True" ] && pings="ping_failed=[${nopong# }]" || pings="no_pong=[${nopong# }]"
+    echo "$IF state=on peers=$peers handshake_missing=[${miss# }] $pings"
   args: {executable: /bin/bash}
   vars:
     _wg_expect: >-
@@ -66,7 +77,7 @@
 - name: "Check: interfaces, peers, handshakes, pings"
   ansible.builtin.assert:
     that:
-      - _wg_lines | reject('search', 'state=(on peers=ok handshake_missing=\\[\\] ping_failed=\\[\\]|off ok)') | list | length == 0
+      - _wg_lines | reject('search', 'state=(on peers=ok handshake_missing=\\[\\] (ping_failed=\\[\\]|no_pong=)|off ok)') | list | length == 0
     fail_msg: "{{ _wg_lines }}"
     success_msg: "{{ _wg_lines }}"
   vars:
