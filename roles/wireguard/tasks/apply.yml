@@ -33,8 +33,10 @@
 
 - name: "Check: every key is made (under --check a new interface or peer has none yet)"
   ansible.builtin.assert:
-    that: _wg_nokey | length == 0
-    fail_msg: "no key yet for {{ _wg_nokey }}: run without --check first"
+    that:
+      - _wg_nokey | length == 0
+      - not ansible_check_mode or (wireguard_layout.changes | select('search', ' (created|updated)$') | list | length == 0)
+    fail_msg: "keys not made yet ({{ _wg_nokey + (wireguard_layout.changes | select('search', ' (created|updated)$') | list) }}): run without --check first"
     quiet: true
   vars:
     _wg_nokey: >-
@@ -51,9 +53,13 @@
       {{ _wg_secrets | default({}) | combine({item: lookup('community.hashi_vault.vault_kv2_get', item,
            engine_mount_point=wireguard_vault_mount, url=wireguard_vault_url, auth_method='token',
            token=wireguard_vault_token).secret}) }}
+  # this host's own private key; the preshared keys its config needs (a peer's own, or the
+  # interface's shared one; none for psk: none). A client never reads the server's private key.
   loop: >-
-    {{ (_wg_confs | map(attribute='vault_path') | list)
-       + (_wg_confs | selectattr('role', 'eq', 'server') | map(attribute='peers') | flatten | map(attribute='vault_path') | list) }}
+    {{ ((_wg_confs | map(attribute='vault_path') | list)
+        + (_wg_confs | selectattr('role', 'eq', 'client') | map(attribute='psk_path') | list)
+        + (_wg_confs | selectattr('role', 'eq', 'server') | map(attribute='peers') | flatten | map(attribute='psk_path') | list))
+       | select | unique | list }}
   no_log: "{{ wireguard_no_log }}"
 
 - name: Shapes of the configs on the host now

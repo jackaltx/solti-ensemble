@@ -7,7 +7,7 @@ Reads, as JSON on stdin, every inventory host's `wireguard_interfaces` (collecte
    "inventory": [HOST, ...],                  # every inventory host (peer `host:` must be one)
    "scope": [HOST, ...],                      # the play's hosts: prune only under these
    "mount": "kv", "prefix": "runtime/wireguard",
-   "rotate": ["HOST/IFACE" | "HOST/IFACE/PEER", ...], "prune": true, "check": false}
+   "rotate": ["HOST/IFACE" | "HOST/IFACE:psk" | "HOST/IFACE/PEER", ...], "prune": true, "check": false}
 
 checks the layout, makes the keys it needs in Vault (VAULT_ADDR, VAULT_TOKEN), rotates the slots
 named, prunes Vault entries the layout no longer has (under the scope hosts only), and prints JSON:
@@ -18,8 +18,12 @@ with public keys and Vault paths, never a private or preshared key. Errors exit 
 
 Vault layout (KV v2; every write is a new version, so Vault's metadata is the key history):
   <prefix>/<host>/<iface>              {private_key}                  the server's key
-  <prefix>/<host>/<iface>/peers/<peer> {preshared_key[, private_key]} private_key when we hold
-                                        the peer's end (a managed host, or no public_key given)
+  <prefix>/<host>/<iface>/psk          {preshared_key}                the interface's shared psk
+  <prefix>/<host>/<iface>/peers/<peer> {[preshared_key][, private_key]} preshared_key when the
+                                        peer has its own (psk: own); private_key when we hold its
+                                        end (a managed host, or no public_key given)
+PSK: an interface's `psk` is per_peer (default) or shared; a peer's `psk` (own | shared | none)
+overrides it. Rotating HOST/IFACE:psk changes every peer that shares it.
 """
 import ipaddress
 import json
@@ -29,9 +33,9 @@ import sys
 import urllib.error
 import urllib.request
 
-IFACE_KEYS = {"name", "address", "port", "endpoint", "enabled", "postup", "nat_out", "peers"}
+IFACE_KEYS = {"name", "address", "port", "endpoint", "enabled", "postup", "nat_out", "psk", "peers"}
 PEER_KEYS = {"name", "address", "kind", "allowed", "host", "client_iface", "routes", "keepalive",
-             "enabled", "public_key"}
+             "enabled", "public_key", "psk"}
 
 
 def die(msg):
@@ -91,6 +95,9 @@ def layout(req, prefix):
             if postup == "nat" and not i.get("nat_out"):
                 die(f"{w}: postup nat needs nat_out")
             enabled = truthy(i.get("enabled", True), f"{w}: enabled")
+            ipsk = i.get("psk", "per_peer")
+            if ipsk not in ("per_peer", "shared"):
+                die(f"{w}: psk is per_peer | shared")
             base = f"{prefix}/{host}/{i['name']}"
             peers, names, used = [], set(), {str(addr.ip)}
             for p in i.get("peers") or []:
@@ -125,11 +132,15 @@ def layout(req, prefix):
                 p_on = truthy(p.get("enabled", True), f"{pw}: enabled")
                 keepalive = int(p.get("keepalive", 25))
                 vault_path = f"{base}/peers/{p['name']}"
+                psk = p.get("psk", "own" if ipsk == "per_peer" else "shared")
+                if psk not in ("own", "shared", "none"):
+                    die(f"{pw}: psk is own | shared | none")
+                psk_path = {"own": vault_path, "shared": f"{base}/psk", "none": ""}[psk]
                 peer = {"name": p["name"], "kind": kind, "address": str(pa),
                         "allowed_ips": [f"{pa}/{net.max_prefixlen}"] + nets(p.get("allowed"), f"{pw}: allowed"),
                         "keepalive": keepalive, "enabled": p_on, "client_host": chost,
                         "given_public_key": p.get("public_key", ""), "public_key": p.get("public_key", ""),
-                        "vault_path": vault_path}
+                        "vault_path": vault_path, "psk": psk, "psk_path": psk_path}
                 peers.append(peer)
                 if chost:
                     clients.setdefault(chost, []).append({
@@ -138,11 +149,12 @@ def layout(req, prefix):
                         "routes": nets(p.get("routes"), f"{pw}: routes") or [str(net)],
                         "endpoint": i["endpoint"], "server_public_key": "", "server_tunnel_ip": str(addr.ip),
                         "keepalive": keepalive, "enabled": p_on and enabled, "public_key": "",
-                        "vault_path": vault_path})
+                        "vault_path": vault_path, "psk_path": psk_path})
             servers.setdefault(host, []).append({
                 "iface": i["name"], "address": str(addr), "network": str(net), "port": int(i["port"]),
                 "endpoint": i["endpoint"], "enabled": enabled, "postup": postup,
-                "nat_out": i.get("nat_out", ""), "public_key": "", "vault_path": base, "peers": peers})
+                "nat_out": i.get("nat_out", ""), "public_key": "", "vault_path": base, "psk": ipsk,
+                "psk_path": f"{base}/psk", "peers": peers})
     return servers, clients
 
 
@@ -212,17 +224,37 @@ def keys(req, servers, clients):
                     have = {"private_key": wg("genkey")}
                     vault.put(i["vault_path"], have)
             i["public_key"] = pubkey(have["private_key"]) if have.get("private_key") else ""
+            # the interface's shared preshared key: only while a peer uses it
+            if any(p["psk"] == "shared" for p in i["peers"]):
+                kslot = f"{slot}:psk"
+                known.add(kslot)
+                have = vault.get(i["psk_path"])
+                if kslot in rotate or not have.get("preshared_key"):
+                    changes.append(f"{kslot} {'rotated' if kslot in rotate else 'created'}")
+                    if not check:
+                        vault.put(i["psk_path"], {"preshared_key": wg("genpsk")})
             for p in i["peers"]:
                 pslot = f"{slot}/{p['name']}"
+                own = not p.pop("given_public_key")      # we hold this peer's private key
+                if not (own or p["psk"] == "own"):       # nothing of this peer's in Vault
+                    if pslot in rotate:
+                        die(f"rotate {pslot}: nothing to rotate (its key is its own, its psk is "
+                            f"{p['psk']}{'; rotate ' + slot + ':psk' if p['psk'] == 'shared' else ''})")
+                    continue
                 known.add(pslot)
                 have = vault.get(p["vault_path"])
-                own = not p.pop("given_public_key")      # we hold this peer's private key
-                if pslot in rotate or not have.get("preshared_key") or (own and not have.get("private_key")):
-                    changes.append(f"{pslot} {'rotated' if pslot in rotate else 'created'}")
+                new = dict(have)
+                if own and (pslot in rotate or not have.get("private_key")):
+                    new["private_key"] = wg("genkey")
+                if p["psk"] == "own" and (pslot in rotate or not have.get("preshared_key")):
+                    new["preshared_key"] = wg("genpsk")
+                if p["psk"] != "own":
+                    new.pop("preshared_key", None)       # moved to shared or none
+                if not own:
+                    new.pop("private_key", None)
+                if new != have:
+                    changes.append(f"{pslot} {'rotated' if pslot in rotate else 'created' if not have else 'updated'}")
                     if not check:
-                        new = {"preshared_key": wg("genpsk")}
-                        if own:
-                            new["private_key"] = wg("genkey")
                         vault.put(p["vault_path"], new)
                         have = new
                 if own:     # empty only under --check when the key isn't made yet
@@ -242,7 +274,11 @@ def keys(req, servers, clients):
             if h not in set(req.get("scope", [])):
                 continue
             for f in vault.list(f"{prefix}/{h}"):
-                if f.endswith("/"):        # an interface's peers
+                if f.endswith("/"):        # an interface's peers and shared psk
+                    if "psk" in vault.list(f"{prefix}/{h}/{f}") and f"{h}/{f.rstrip('/')}:psk" not in known:
+                        changes.append(f"{h}/{f.rstrip('/')}:psk pruned from Vault")
+                        if not check:
+                            vault.delete(f"{prefix}/{h}/{f}psk")
                     for pn in vault.list(f"{prefix}/{h}/{f}peers"):
                         pslot = f"{h}/{f.rstrip('/')}/{pn.rstrip('/')}"
                         if pslot not in known:
@@ -256,7 +292,7 @@ def keys(req, servers, clients):
 
     bad = rotate - known
     if bad:
-        die(f"rotate: no such slot {sorted(bad)} (HOST/IFACE or HOST/IFACE/PEER)")
+        die(f"rotate: no such slot {sorted(bad)} (HOST/IFACE, HOST/IFACE:psk or HOST/IFACE/PEER)")
     return changes
 
 

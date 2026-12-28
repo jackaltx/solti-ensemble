@@ -17,7 +17,9 @@ PostDown = iptables -t nat -D POSTROUTING -s {{ item.network }} -o {{ item.nat_o
 [Peer]
 # Name = {{ p.name }} ({{ p.kind }})
 PublicKey = {{ p.public_key }}
-PresharedKey = {{ _wg_secrets[p.vault_path].preshared_key }}
+{% if p.psk_path %}
+PresharedKey = {{ _wg_secrets[p.psk_path].preshared_key }}
+{% endif %}
 AllowedIPs = {{ p.allowed_ips | join(', ') }}
 {% endfor %}
 {% else %}
@@ -25,7 +27,9 @@ AllowedIPs = {{ p.allowed_ips | join(', ') }}
 [Peer]
 # Name = {{ item.server_host }}/{{ item.server_iface }}
 PublicKey = {{ item.server_public_key }}
-PresharedKey = {{ _wg_secrets[item.vault_path].preshared_key }}
+{% if item.psk_path %}
+PresharedKey = {{ _wg_secrets[item.psk_path].preshared_key }}
+{% endif %}
 Endpoint = {{ item.endpoint }}
 AllowedIPs = {{ item.routes | join(', ') }}
 PersistentKeepalive = {{ item.keepalive }}

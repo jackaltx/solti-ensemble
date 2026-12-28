@@ -41,10 +41,12 @@ ansible-playbook jackaltx.solti_ensemble.wireguard_manager -i <inventory> -e wir
 ```
 
 Interface keys: `name`, `address` (with the tunnel's prefix), `port`, `endpoint`, `enabled`
-(default true), `postup` (`none` | `nat`, with `nat_out`). Peer keys: `name`, `address` (no prefix,
+(default true), `postup` (`none` | `nat`, with `nat_out`), `psk` (`per_peer`, the default: each
+peer its own preshared key | `shared`: one for the interface, at `.../<iface>/psk`). Peer keys: `name`, `address` (no prefix,
 inside the interface's network), `kind` (`host` | `site` | `road`), `allowed` (networks behind the
 peer), `host` (we manage its end) with `client_iface` (default `wg0`) and `routes` (default the
-interface's network), or `public_key` (we don't manage its end), `keepalive` (25), `enabled`.
+interface's network), or `public_key` (we don't manage its end), `keepalive` (25), `enabled`,
+`psk` (`own` | `shared` | `none`; default from the interface's `psk`).
 Unknown keys, a peer address outside the network or used twice, an unknown `host` and two
 interfaces of the same name on one host fail the run before anything changes.
 
@@ -58,7 +60,9 @@ interfaces of the same name on one host fail the run before anything changes.
 Rotating: `-e '{"wireguard_rotate": ["srv/wg0/laptop"]}'` (one peer: new key pair and preshared
 key, both ends updated in the run). For a peer we don't manage (a phone, a UDR), the new preshared
 key must be pasted into the device from Vault. `srv/wg0` rotates the server's own key, which every
-client of that interface must follow. Optional NAT for an interface: `postup: nat` with
+client of that interface must follow. `srv/wg0:psk` rotates the interface's shared preshared
+key, which every peer sharing it must follow. Per-peer is the default because a leak or a rotation
+then touches one pair only. Optional NAT for an interface: `postup: nat` with
 `nat_out: eth0` (MASQUERADE + FORWARD; off by default; not yet tested).
 
 Removing a peer from the layout removes its Vault keys and, when its host is in the play, its
