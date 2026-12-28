@@ -1,0 +1,14 @@
+---
+# Import existing WireGuard tunnels into Vault, once, before the manager takes them over
+# (roles/wireguard/tasks/import.yml). Read-only on the hosts; writes only to Vault.
+#   ansible-playbook jackaltx.solti_ensemble.wireguard_import -i <inventory> \
+#     -e wireguard_hosts=<the server and its managed client hosts> [--check]
+# Then: the manager with --check should report no keys "created".
+- name: WireGuard import
+  hosts: "{{ wireguard_hosts | default('all') }}"
+  gather_facts: false
+  tasks:
+    - name: Read the configs, write the keys to Vault
+      ansible.builtin.include_role:
+        name: jackaltx.solti_ensemble.wireguard
+        tasks_from: import

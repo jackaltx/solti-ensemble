@@ -1,0 +1,96 @@
+---
+# Import existing WireGuard tunnels into Vault (the one-time step for hand-made tunnels, e.g.
+# fleur's): read each host's configs read-only, match their peers to the inventory layout by
+# tunnel address, and write the keys to Vault so the manager's first apply changes no client.
+#   server hosts:  /etc/wireguard/<iface>.conf for each interface in its wireguard_interfaces
+#   client hosts:  /etc/wireguard/<client_iface>.conf for each peer entry with host: <it>
+# Every check runs before anything is written (files/wgmesh.py, mode import); nothing changes on
+# the hosts. A different value already in Vault needs -e wireguard_import_overwrite=true.
+# Afterwards: the manager with --check should report no keys "created".
+- name: Check the manager settings
+  ansible.builtin.assert:
+    that:
+      - wireguard_vault_url | length > 0
+      - wireguard_vault_token | length > 0
+    fail_msg: "VAULT_ADDR and VAULT_TOKEN must be in the environment (source ~/.secrets/LabProvision)"
+    quiet: true
+  run_once: true
+
+- name: The configs this host holds for the layout
+  ansible.builtin.set_fact:
+    _wg_import_ifaces: >-
+      {%- set out = [] -%}
+      {%- for i in wireguard_interfaces | default([]) -%}{%- set _ = out.append(i.name) -%}{%- endfor -%}
+      {%- for h in groups['all'] -%}
+        {%- for i in hostvars[h].wireguard_interfaces | default([]) -%}
+          {%- for p in i.peers | default([]) if p.host | default('') == inventory_hostname -%}
+            {%- set _ = out.append(p.client_iface | default('wg0')) -%}
+          {%- endfor -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out | unique }}
+
+- name: Which of them exist
+  ansible.builtin.stat:
+    path: "/etc/wireguard/{{ item }}.conf"
+  loop: "{{ _wg_import_ifaces }}"
+  register: _wg_import_stat
+  become: true
+
+- name: Read them (read-only)
+  ansible.builtin.slurp:
+    src: "/etc/wireguard/{{ item.item }}.conf"
+  loop: "{{ _wg_import_stat.results | selectattr('stat.exists') | list }}"
+  loop_control: {label: "{{ item.item }}"}
+  register: _wg_import_read
+  no_log: "{{ wireguard_no_log }}"
+  become: true
+
+- name: Match to the layout and write the keys to Vault (on the controller)
+  ansible.builtin.command:
+    argv: [python3, -I, "{{ role_path }}/files/wgmesh.py"]
+    stdin: "{{ _wg_request | to_json }}"
+  vars:
+    _wg_request:
+      mode: import
+      interfaces: >-
+        {%- set d = {} -%}
+        {%- for h in groups['all'] if (hostvars[h].wireguard_interfaces | default([])) | length > 0 -%}
+          {%- set _ = d.update({h: hostvars[h].wireguard_interfaces}) -%}
+        {%- endfor -%}
+        {{ d }}
+      inventory: "{{ groups['all'] }}"
+      confs: >-
+        {%- set d = {} -%}
+        {%- for h in ansible_play_hosts_all -%}
+          {%- set c = {} -%}
+          {%- for r in hostvars[h]._wg_import_read.results | default([]) -%}
+            {%- set _ = c.update({r.item.item: r.content | b64decode}) -%}
+          {%- endfor -%}
+          {%- set _ = d.update({h: c}) -%}
+        {%- endfor -%}
+        {{ d }}
+      mount: "{{ wireguard_vault_mount }}"
+      prefix: "{{ wireguard_vault_prefix }}"
+      overwrite: "{{ wireguard_import_overwrite | bool }}"
+      check: "{{ ansible_check_mode }}"
+  environment:
+    VAULT_ADDR: "{{ wireguard_vault_url }}"
+    VAULT_TOKEN: "{{ wireguard_vault_token }}"
+  register: _wg_import
+  changed_when: _wg_import.rc == 0 and (_wg_import.stdout | from_json).changes | length > 0
+  failed_when: false
+  check_mode: false
+  no_log: "{{ wireguard_no_log }}"     # the request holds the configs; the output holds no key
+  run_once: true
+  delegate_to: localhost
+  become: false
+
+- name: "Check: imported (the reasons when refused)"
+  ansible.builtin.assert:
+    that: _wg_import.rc == 0
+    fail_msg: "{{ _wg_import.stderr_lines }}"
+    success_msg: "{{ (_r.changes | default(['nothing new to import'], true)) + (_r.notes | default([])) }}"
+  vars:
+    _r: "{{ _wg_import.stdout | from_json if _wg_import.rc == 0 else {} }}"
+  # on every host (not run_once): a refusal fails each host itself, so a caller's rescue works

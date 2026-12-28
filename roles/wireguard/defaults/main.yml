@@ -29,6 +29,7 @@ wireguard_vault_url: "{{ lookup('ansible.builtin.env', 'VAULT_ADDR') }}"
 wireguard_vault_token: "{{ lookup('ansible.builtin.env', 'VAULT_TOKEN') }}"
 wireguard_rotate: []                      # slots to rotate: "host/iface/peer" (one peer), "host/iface:psk" (the shared psk) or "host/iface" (the server's own key)
 wireguard_rotate_force: false             # needed when a rotation breaks ends without host: (updated by hand)
+wireguard_import_overwrite: false         # import.yml: replace a different value already in Vault
 wireguard_prune: true                     # delete Vault keys the layout no longer has (under the play's hosts only)
 wireguard_package_state: present          # latest = update
 wireguard_mesh_handshake_max_age: 180     # seconds

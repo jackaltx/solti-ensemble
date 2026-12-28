@@ -17,6 +17,12 @@ named, prunes Vault entries the layout no longer has (under the scope hosts only
 
 with public keys and Vault paths, never a private or preshared key. Errors exit 1.
 
+"mode": "import" with "confs": {HOST: {IFACE: config text}} reads existing configs into Vault
+instead (the one-time step for hand-made tunnels): matched to the layout by tunnel address; the
+server key, preshared keys, and the private keys of managed ends read from their hosts. Every
+check runs first and nothing is written if any fails; a different value already in Vault needs
+"overwrite". Prints {"changes", "notes"} only.
+
 Vault layout (KV v2; every write is a new version, so Vault's metadata is the key history):
   <prefix>/<host>/<iface>              {private_key}                  the server's key
   <prefix>/<host>/<iface>/psk          {preshared_key}                the interface's shared psk
@@ -334,6 +340,142 @@ def keys(req, servers, clients):
     return changes, notes
 
 
+def parse_conf(text):
+    """A wg-quick config → {interface: {...}, peers: [{...}]}. Comment lines (a commented-out
+    peer) are skipped. Keys are kept in memory only."""
+    out, cur = {"interface": {}, "peers": []}, None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.lower() == "[interface]":
+            cur = out["interface"]
+        elif line.lower() == "[peer]":
+            cur = {}
+            out["peers"].append(cur)
+        elif "=" in line and cur is not None:
+            k, v = line.split("=", 1)
+            cur[k.strip().lower()] = v.strip()
+    for p in out["peers"]:
+        p["allowed"] = [x.strip() for x in p.get("allowedips", "").split(",") if x.strip()]
+    return out
+
+
+def import_keys(req, servers, clients):
+    """Read existing configs (req["confs"][host][iface] = text) into Vault, matched to the layout
+    by tunnel address. Everything is checked first; nothing is written if anything is wrong."""
+    vault = Vault(req.get("mount", "kv"))
+    check, overwrite = bool(req.get("check")), bool(req.get("overwrite"))
+    confs = req.get("confs") or {}
+    where = lambda path: f"{req.get('mount', 'kv')}/{path}"
+    errors, notes, writes = [], [], {}        # writes: path -> {field: value}
+
+    def want(path, field, value, what):
+        writes.setdefault(path, {})[field] = (value, what)
+
+    for host, ifaces in servers.items():
+        for i in ifaces:
+            slot = f"{host}/{i['iface']}"
+            text = (confs.get(host) or {}).get(i["iface"])
+            if text is None:
+                notes.append(f"{slot}: no /etc/wireguard/{i['iface']}.conf on {host}: nothing to import (keys made at apply)")
+                continue
+            c = parse_conf(text)
+            ci = c["interface"]
+            if not ci.get("privatekey"):
+                errors.append(f"{slot}: the config has no PrivateKey")
+                continue
+            server_pub = pubkey(ci["privatekey"])
+            want(i["vault_path"], "private_key", ci["privatekey"], f"{slot} server key")
+            if ci.get("address", "").split(",")[0].strip() != i["address"]:
+                notes.append(f"{slot}: Address {ci.get('address')} in the config, {i['address']} in the layout: apply changes it")
+            if str(ci.get("listenport", "")) != str(i["port"]):
+                notes.append(f"{slot}: ListenPort {ci.get('listenport')} in the config, {i['port']} in the layout: apply changes it")
+            by_addr = {}
+            for cp in c["peers"]:
+                a = next((x.split("/")[0] for x in cp["allowed"] if x.endswith(("/32", "/128"))), None)
+                if a:
+                    by_addr[a] = cp
+            shared_psks = {}
+            for p in i["peers"]:
+                pslot = f"{slot}/{p['name']}"
+                cp = by_addr.pop(p["address"], None)
+                if cp is None:
+                    notes.append(f"{pslot}: not in the config: new keys at apply")
+                    continue
+                extra = sorted(set(cp["allowed"]) - {f"{p['address']}/32", f"{p['address']}/128"})
+                if extra != sorted(p["allowed_ips"][1:]):
+                    notes.append(f"{pslot}: AllowedIPs extra {extra} in the config, {p['allowed_ips'][1:]} in the layout: apply changes it")
+                psk = cp.get("presharedkey", "")
+                if p["psk"] == "own":
+                    if psk:
+                        want(p["vault_path"], "preshared_key", psk, f"{pslot} preshared key")
+                    else:
+                        errors.append(f"{pslot}: no PresharedKey in the config; set psk: none in the layout")
+                elif p["psk"] == "shared":
+                    if psk:
+                        shared_psks[p["name"]] = psk
+                    else:
+                        errors.append(f"{pslot}: no PresharedKey in the config, but the layout says shared")
+                elif psk:
+                    notes.append(f"{pslot}: the config has a PresharedKey; the layout says none: apply drops it")
+                if p["managed"] and p["client_host"]:
+                    cl = next((x for x in clients.get(p["client_host"], []) if x["vault_path"] == p["vault_path"]), None)
+                    ctext = (confs.get(p["client_host"]) or {}).get(cl["iface"]) if cl else None
+                    if ctext is None:
+                        errors.append(f"{pslot}: no /etc/wireguard/{cl['iface'] if cl else '?'}.conf on {p['client_host']} to read its key from")
+                        continue
+                    cc = parse_conf(ctext)
+                    cpriv = cc["interface"].get("privatekey", "")
+                    if not cpriv or pubkey(cpriv) != cp.get("publickey"):
+                        errors.append(f"{pslot}: the key on {p['client_host']} doesn't match the server's peer entry")
+                        continue
+                    cpeer = cc["peers"][0] if cc["peers"] else {}
+                    if cpeer.get("publickey") != server_pub:
+                        errors.append(f"{pslot}: {p['client_host']}'s config points at another server key")
+                    if cpeer.get("presharedkey", "") != psk:
+                        errors.append(f"{pslot}: the preshared keys on the two ends differ")
+                    want(p["vault_path"], "private_key", cpriv, f"{pslot} key (from {p['client_host']})")
+                elif p["managed"]:
+                    have = vault.get(p["vault_path"])
+                    if have.get("private_key") and pubkey(have["private_key"]) == cp.get("publickey"):
+                        continue
+                    errors.append(f"{pslot}: managed_client true without host:, and its private key is on that "
+                                  f"machine. Give host: (read from there), or set managed_client: false with "
+                                  f"public_key: {cp.get('publickey')}")
+                elif p["public_key"] != cp.get("publickey"):
+                    errors.append(f"{pslot}: public_key in the layout isn't the config's; the config has "
+                                  f"{cp.get('publickey')}")
+            if len(set(shared_psks.values())) > 1:
+                errors.append(f"{slot}:psk: the peers sharing it have different PresharedKeys in the config "
+                              f"({len(set(shared_psks.values()))} values); give the odd ones psk: own")
+            elif shared_psks:
+                want(i["psk_path"], "preshared_key", next(iter(shared_psks.values())), f"{slot} shared preshared key")
+            for a in sorted(by_addr):
+                notes.append(f"{slot}: peer {a} is in the config, not the layout: apply drops it")
+
+    # existing Vault values: equal is fine; different needs overwrite
+    planned = {}
+    for path, fields in writes.items():
+        have = vault.get(path)
+        new = dict(have)
+        for field, (value, what) in fields.items():
+            if have.get(field) and have[field] != value and not overwrite:
+                errors.append(f"{what}: Vault ({where(path)}) already has a different value; "
+                              f"-e wireguard_import_overwrite=true to replace it")
+            new[field] = value
+        if new != have:
+            planned[path] = (new, sorted(w for _, w in fields.values()))
+    if errors:
+        die("import refused, nothing written:\n  " + "\n  ".join(errors))
+    changes = []
+    for path, (new, what) in sorted(planned.items()):
+        changes.append(f"imported {', '.join(what)}")
+        if not check:
+            vault.put(path, new)
+    return changes, notes
+
+
 def main():
     try:
         req = json.load(sys.stdin)
@@ -347,6 +489,10 @@ def main():
         dup = sorted({n for n in names if names.count(n) > 1})
         if dup:
             die(f"{host}: two interfaces named {dup} (set client_iface on the peer)")
+    if req.get("mode") == "import":
+        changes, notes = import_keys(req, servers, clients)
+        print(json.dumps({"changes": changes, "notes": notes}, indent=1))
+        return
     changes, notes = keys(req, servers, clients)
     print(json.dumps({"changes": changes, "notes": notes, "servers": servers, "clients": clients}, indent=1))
 
