@@ -35,3 +35,4 @@ wireguard_package_state: present          # latest = update
 wireguard_mesh_handshake_max_age: 180     # seconds
 wireguard_mesh_wait: 90                   # seconds to wait for handshakes after an apply
 wireguard_mesh_ping_required: false       # ping is reported (no_pong=); true: an unanswered ping fails
+wireguard_verify_servers: []              # mesh_verify only these servers' meshes; []: every interface

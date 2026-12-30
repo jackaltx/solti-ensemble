@@ -1,11 +1,21 @@
 ---
 # Check the manager's result on this host (run after apply.yml, in the same play):
-#   server interface on: up, its running peers = the layout's, every peer whose end we manage
-#                        (and is in this play) has a fresh handshake (wg show)
-#   client interface on: a fresh handshake with the server
+#   server interface on: up, its running peers = the layout's, every required peer whose end we
+#                        manage (and is in this play) has a fresh handshake (wg show)
+#   client interface on: a fresh handshake with the server (when its peer entry is required)
+#   required: false:     the handshake is reported (optional_missing=[...]), not required
+#   wireguard_verify_servers (default []: all): only the interfaces of these servers' meshes, so
+#                        a client conformed for one mesh isn't failed by its tunnel to another
 #   ping: reported (no_pong=[...]); required only with wireguard_mesh_ping_required
 #   interface off:       no such link
 # Waits up to wireguard_mesh_wait seconds for handshakes (a new or rotated key takes one keepalive).
+- name: The interfaces to verify (wireguard_verify_servers)
+  ansible.builtin.set_fact:
+    _wg_vconfs: >-
+      {{ _wg_confs if wireguard_verify_servers | length == 0 else
+         (_wg_confs | selectattr('role', 'eq', 'server') | list if inventory_hostname in wireguard_verify_servers else [])
+         + (_wg_confs | selectattr('role', 'eq', 'client') | selectattr('server_host', 'in', wireguard_verify_servers) | list) }}
+
 - name: Check each interface
   ansible.builtin.shell: |
     set -o pipefail
@@ -15,7 +25,8 @@
       exit 0
     fi
     ip link show "$IF" >/dev/null 2>&1 || { echo "$IF state=missing"; exit 0; }
-    keys="{{ _wg_expect[item.iface] | map(attribute='key') | join(' ') }}"
+    keys="{{ _wg_expect[item.iface] | selectattr('required') | map(attribute='key') | join(' ') }}"
+    okeys="{{ _wg_expect[item.iface] | rejectattr('required') | map(attribute='key') | join(' ') }}"
     deadline=$((SECONDS + {{ wireguard_mesh_wait }}))
     while :; do
       now=$(date +%s); miss=""
@@ -27,6 +38,11 @@
       [ $SECONDS -ge $deadline ] && break
       sleep 5
     done
+    now=$(date +%s); omiss=""
+    for k in $okeys; do
+      t=$(wg show "$IF" latest-handshakes | awk -v k="$k" '$1==k {print $2}')
+      { [ -n "$t" ] && [ "$t" -gt 0 ] && [ $((now - t)) -le {{ wireguard_mesh_handshake_max_age }} ]; } || omiss="$omiss ${k:0:8}…"
+    done
     running=$(wg show "$IF" peers | sort | paste -sd' ')
     want=$(printf '%s\n' {{ _wg_peers_want[item.iface] | map('quote') | join(' ') }} | sed '/^$/d' | sort | paste -sd' ')
     [ "$running" = "$want" ] && peers=ok || peers=differ
@@ -35,7 +51,7 @@
     # (after the other end restarts, its old handshake looks fresh but the session is gone
     # until the next handshake, a few seconds).
     pings=""; nopong=""
-    for a in {{ _wg_expect[item.iface] | map(attribute='ping') | join(' ') }}; do
+    for a in {{ _wg_expect[item.iface] | selectattr('required') | map(attribute='ping') | join(' ') }}; do
       until ping -c 2 -W 2 "$a" >/dev/null 2>&1; do
         if [ "{{ wireguard_mesh_ping_required | bool }}" != "True" ] || [ $SECONDS -ge $deadline ]; then
           nopong="$nopong $a"; break
@@ -44,7 +60,7 @@
       done
     done
     [ "{{ wireguard_mesh_ping_required | bool }}" = "True" ] && pings="ping_failed=[${nopong# }]" || pings="no_pong=[${nopong# }]"
-    echo "$IF state=on peers=$peers handshake_missing=[${miss# }] $pings"
+    echo "$IF state=on peers=$peers handshake_missing=[${miss# }] $pings optional_missing=[${omiss# }]"
   args: {executable: /bin/bash}
   vars:
     _wg_expect: >-
@@ -53,11 +69,12 @@
         {%- if c.role == 'server' -%}
           {%- set l = [] -%}
           {%- for p in c.peers if p.client_host in ansible_play_hosts -%}
-            {%- set _ = l.append({'key': p.public_key, 'ping': p.address}) -%}
+            {%- set _ = l.append({'key': p.public_key, 'ping': p.address, 'required': p.required | default(true)}) -%}
           {%- endfor -%}
           {%- set _ = e.update({c.iface: l}) -%}
         {%- else -%}
-          {%- set _ = e.update({c.iface: [{'key': c.server_public_key, 'ping': c.server_tunnel_ip}]}) -%}
+          {%- set _ = e.update({c.iface: [{'key': c.server_public_key, 'ping': c.server_tunnel_ip,
+                                          'required': c.required | default(true)}]}) -%}
         {%- endif -%}
       {%- endfor -%}
       {{ e }}
@@ -67,7 +84,7 @@
         {%- set _ = e.update({c.iface: (c.peers | map(attribute='public_key') | list) if c.role == 'server' else [c.server_public_key]}) -%}
       {%- endfor -%}
       {{ e }}
-  loop: "{{ _wg_confs }}"
+  loop: "{{ _wg_vconfs }}"
   loop_control: {label: "{{ item.iface }}"}
   register: _wg_mesh
   changed_when: false
@@ -82,4 +99,4 @@
     success_msg: "{{ _wg_lines }}"
   vars:
     _wg_lines: "{{ _wg_mesh.results | map(attribute='stdout') | list }}"
-  when: _wg_confs | length > 0
+  when: _wg_vconfs | length > 0

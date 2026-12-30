@@ -45,7 +45,7 @@ import urllib.request
 
 IFACE_KEYS = {"name", "address", "port", "endpoint", "enabled", "postup", "nat_out", "psk", "peers"}
 PEER_KEYS = {"name", "address", "kind", "allowed", "host", "client_iface", "routes", "keepalive",
-             "enabled", "public_key", "psk", "managed_client"}
+             "enabled", "public_key", "psk", "managed_client", "required"}
 
 
 def die(msg):
@@ -148,6 +148,8 @@ def layout(req, prefix):
                 if len(ciface) > 15:
                     die(f"{pw}: client_iface is at most 15 characters")
                 p_on = truthy(p.get("enabled", True), f"{pw}: enabled")
+                # required: mesh_verify fails without its handshake; false: reported only
+                required = truthy(p.get("required", True), f"{pw}: required")
                 keepalive = int(p.get("keepalive", 25))
                 vault_path = f"{base}/peers/{p['name']}"
                 psk = p.get("psk", "own" if ipsk == "per_peer" else "shared")
@@ -157,7 +159,7 @@ def layout(req, prefix):
                 peer = {"name": p["name"], "kind": kind, "address": str(pa),
                         "allowed_ips": [f"{pa}/{net.max_prefixlen}"] + nets(p.get("allowed"), f"{pw}: allowed"),
                         "keepalive": keepalive, "enabled": p_on, "client_host": chost,
-                        "managed": managed, "public_key": p.get("public_key", ""),
+                        "required": required, "managed": managed, "public_key": p.get("public_key", ""),
                         "vault_path": vault_path, "psk": psk, "psk_path": psk_path}
                 peers.append(peer)
                 if chost:
@@ -167,6 +169,7 @@ def layout(req, prefix):
                         "routes": nets(p.get("routes"), f"{pw}: routes") or [str(net)],
                         "endpoint": i["endpoint"], "server_public_key": "", "server_tunnel_ip": str(addr.ip),
                         "keepalive": keepalive, "enabled": p_on and enabled, "public_key": "",
+                        "required": required,
                         "vault_path": vault_path, "psk_path": psk_path})
             servers.setdefault(host, []).append({
                 "iface": i["name"], "address": str(addr), "network": str(net), "port": int(i["port"]),
